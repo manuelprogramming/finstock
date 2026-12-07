@@ -34,6 +34,27 @@ class IrSite:
     max_pages: int = 200
     year_pattern: str = r"(20\d\d)"
     exclude: tuple[str, ...] = field(default=())
+    # "host/path/" prefixes under which the documents themselves are stored, for the ``wayback`` source
+    # (default: ``follow_prefixes``)
+    document_prefixes: tuple[str, ...] = field(default=())
+
+
+QUARTER_PATTERN = r"(?<![a-z0-9])q([1-4])\s?[-_.' ]?\s?(\d\d)(?!\d)"  # Q118, Q4-23, Q3'25, Q2 26
+_QUARTER_END = {"1": "03-31", "2": "06-30", "3": "09-30", "4": "12-31"}
+
+
+def period_end(site: IrSite | None, *texts: str) -> str | None:
+    """The period a document reports on, from its name: a quarter ("Q3'25") if given, else the year (Dec 31).
+
+    Calendar quarters and years are assumed, as everywhere else in the IR sources.
+    """
+    for text in texts:
+        if q := re.search(QUARTER_PATTERN, text, re.IGNORECASE):
+            return f"20{q.group(2)}-{_QUARTER_END[q.group(1)]}"
+    for text in texts:
+        if year := re.search(site.year_pattern if site else r"(20\d\d)", text):
+            return f"{year.group(1)}-12-31"
+    return None
 
 
 def classify(site: IrSite, url: str, text: str) -> str | None:
@@ -64,12 +85,11 @@ def walk(site: IrSite, get_page: Callable[[str], bytes]) -> list[PublicationRef]
             kind = classify(site, link, text)
             if kind:
                 if link not in found:
-                    year = re.search(site.year_pattern, f"{link} {text}")
                     found[link] = PublicationRef(
                         url=link,
                         kind=kind,
                         source="ir",
-                        period_end=f"{year.group(1)}-12-31" if year else None,
+                        period_end=period_end(site, text, link),
                         title=text[:200],
                     )
             elif (

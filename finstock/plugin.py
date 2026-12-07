@@ -6,7 +6,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .crawl import edgar
+from .crawl import edgar, wayback
 from .crawl.http import Fetcher
 from .crawl.irsite import IrSite, walk
 from .models import PublicationRef
@@ -61,7 +61,8 @@ class CompanyPlugin:
         return load_mapping(*files)
 
     def sources(self) -> list[str]:
-        return [s for s, ok in (("edgar", self.sec_cik), ("edgar-8k", self.sec_cik), ("ir", self.ir_site)) if ok]
+        sources = (("edgar", self.sec_cik), ("edgar-8k", self.sec_cik), ("ir", self.ir_site), ("wayback", self.ir_site))
+        return [s for s, ok in sources if ok]
 
     def discover(self, fetch: Fetcher, source: str, since: str = "") -> list[PublicationRef]:
         if source == "edgar":
@@ -77,6 +78,10 @@ class CompanyPlugin:
                 raise ValueError(f"{self.ticker} has no IR site configuration")
             refs = walk(self.ir_site, lambda url: fetch.get(url).content)
             return [r for r in refs if not since or (r.period_end or "9999") >= since]
+        if source == "wayback":
+            if not self.ir_site:
+                raise ValueError(f"{self.ticker} has no IR site configuration")
+            return wayback.documents(fetch, self.ir_site, since)
         raise ValueError(f"unknown source {source!r}")
 
     def extra_metrics(self, wide):  # noqa: ANN001 - pandas DataFrame, kept import-free here

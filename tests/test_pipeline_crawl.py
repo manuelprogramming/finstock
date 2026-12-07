@@ -43,4 +43,4 @@ def test_crawl_reports_blocked_site_once(tmp_path, monkeypatch):
 def test_ir_crawl_blocked_by_bot_protection(tmp_path):
     report = pipeline.crawl("MCD", "ir", root=tmp_path, fetch=Fetch(deny=True))
     assert report.found == 0
-    assert "normal connection" in report.errors[0]
+    assert "--source wayback" in report.errors[0]

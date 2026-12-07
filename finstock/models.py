@@ -11,10 +11,11 @@ class PublicationRef:
 
     url: str
     kind: str  # "10-K", "10-Q", "earnings_release", "annual_report", ...
-    source: str  # "edgar", "ir"
+    source: str  # "edgar", "edgar-8k", "ir", "wayback", "manual"
     period_end: str | None = None  # ISO date the publication reports on
     published: str | None = None  # ISO date it was published / filed
     title: str = ""
+    fetch_url: str = ""  # where the bytes come from when that is not ``url`` (an archived copy, a local file)
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Publication:
     sha256: str
     path: str  # relative to the ticker's archive folder
     content_type: str = ""
+    fetch_url: str = ""  # where the bytes came from, if not ``url``
 
     def to_dict(self) -> dict:
         return asdict(self)

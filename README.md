@@ -14,6 +14,8 @@ uv sync
 export FINSTOCK_USER_AGENT="finstock your.name@example.com"   # SEC requires a contact address
 uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/raw + manifest.json (incremental)
 uv run finstock crawl MCD --source edgar-8k --since 2016-01-01   # earnings releases, investor updates (8-K exhibits)
+uv run finstock crawl MCD --source wayback     # IR documents (decks, annual reports) via the Wayback Machine
+uv run finstock import MCD ~/Downloads/deck.pdf --url <where it came from>   # a document downloaded by hand
 uv run finstock extract MCD                    # inline XBRL -> data/MCD/facts.csv
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
@@ -36,11 +38,23 @@ api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and n
 |---------|-------------------------------------------------------------------|----------------|
 | `edgar` | 10-K / 10-Q as filed with the SEC (the documents the IR site links to), inline XBRL | working, FY2015-today |
 | `edgar-8k` | 8-K exhibits (EX-99): earnings releases and supplements (item 2.02), investor updates and other releases furnished under Reg FD (item 7.01) | working, 2016-today |
-| `ir`    | the company's investor-relations site: annual reports, investor releases, presentations (PDF) | crawler built, **not yet run against the live site** |
+| `ir`    | the company's investor-relations site: annual reports, investor releases, presentations (PDF) | **blocked**: the site refuses automated clients |
+| `wayback` | the same IR documents as archived by the Internet Archive's Wayback Machine | working, 119 documents (2015-today) |
+| `manual` | documents you download yourself and add with `finstock import` | for what the others miss |
 
-McDonald's IR site (corporate.mcdonalds.com) sits behind bot protection that refuses cloud / datacenter networks,
-so `finstock crawl MCD --source ir` has to run from a normal home or office connection. Its link
-rules in `finstock/companies/mcd/plugin.py` are a first guess and will need adjusting after the first real run.
+McDonald's IR site (corporate.mcdonalds.com) sits behind bot protection that refuses automated clients on every
+network, home connections included: even `robots.txt` answers 403. finstock does not try to get around that.
+Instead, `wayback` lists the PDFs the Wayback Machine has archived under the site's document folder
+(`IrSite.document_prefixes`), classifies them with the same link rules as `ir`, and downloads the archived bytes
+unchanged. Each document keeps its original IR URL as its identity (the snapshot URL is recorded as `fetch_url` in
+the manifest), so documents are never stored twice across sources. For MCD it finds 119 documents: annual reports,
+earnings releases and supplements, dividend releases, investor overview decks (several a year since 2024), the 2020
+and 2023 investor update material, the 2026 Investor Day slides, and meeting transcripts. The Wayback Machine has gaps, and
+new documents show up after a delay of anywhere from days to months, depending on when someone archives them. For
+anything missing or needed right away, download it in a browser and run `finstock import MCD <file> --url <its IR
+address>`. The kind and period are guessed from the file name (override with `--kind`, `--period-end`); with
+`--url`, later `wayback` runs skip the document. Without `--url`, the document is keyed by its content hash.
+
 The `edgar-8k` source covers what the IR site would add for every SEC filer. For MCD (2016 onwards) it finds 116
 exhibits: every quarterly investor release with its supplemental information, and the releases from each investor
 event (2017 growth plan, 2020 "Accelerating the Arches", 2023 and 2026 investor updates) with their headline targets.
@@ -52,12 +66,12 @@ index per 8-K (about 120 for MCD since 2016). Extracting the release KPIs is the
 ```
 finstock/
   api.py            public read-only interface (no network)
-  cli.py            finstock crawl | extract | validate | show | list
+  cli.py            finstock crawl | import | extract | validate | show | list
   pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
   plugin.py         CompanyPlugin base class + concept mapping loader
   concepts.toml     canonical concepts -> US-GAAP tags (in order of preference)
   parse/            pure: ixbrl.py (inline XBRL), normalize.py (statements), links.py
-  crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py
+  crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
   validate.py       checks; analysis.py metrics; store.py facts.csv
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags)
 ```

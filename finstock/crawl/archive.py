@@ -43,7 +43,11 @@ class Archive:
 
     def add(self, ref: PublicationRef, content: bytes, content_type: str = "") -> Publication:
         sha = hashlib.sha256(content).hexdigest()
-        ext = Path(urlsplit(ref.url).path).suffix.lower() or _EXTENSIONS.get(content_type.split(";")[0].strip(), "")
+        ext = (
+            Path(urlsplit(ref.url).path).suffix.lower()
+            or Path(urlsplit(ref.fetch_url).path).suffix.lower()
+            or _EXTENSIONS.get(content_type.split(";")[0].strip(), "")
+        )
         rel = f"raw/{sha}{ext}"
         target = self.root / rel
         if not target.exists():
@@ -61,6 +65,7 @@ class Archive:
             sha256=sha,
             path=rel,
             content_type=content_type,
+            fetch_url=ref.fetch_url,
         )
         self._items[ref.url] = pub
         self.save()

@@ -1,4 +1,4 @@
-"""Command line: ``finstock crawl|extract|validate|show|list``."""
+"""Command line: ``finstock crawl|import|extract|validate|show|list``."""
 
 from __future__ import annotations
 
@@ -58,6 +58,18 @@ def cmd_crawl(args: argparse.Namespace) -> int:
             print(f"[{source}] error: {err}", file=sys.stderr)
             rc = 1
     return rc
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    if args.url and len(args.files) > 1:
+        raise ValueError("--url names one document; import files one at a time when giving it")
+    for path in args.files:
+        pub, new = pipeline.import_file(
+            args.ticker, path, args.kind, args.url, args.period_end, args.published, args.title, args.data
+        )
+        state = "imported" if new else "already archived"
+        print(f"{state}: {pub.kind} {pub.period_end or '-'} {pub.title} ({pub.url})")
+    return 0
 
 
 def cmd_extract(args: argparse.Namespace) -> int:
@@ -124,10 +136,20 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("crawl", help="download publications into the raw archive")
     p.add_argument("ticker")
-    p.add_argument("--source", default="edgar", choices=["edgar", "edgar-8k", "ir", "all"])
+    p.add_argument("--source", default="edgar", choices=["edgar", "edgar-8k", "ir", "wayback", "all"])
     p.add_argument("--since", default="", help="only publications for periods ending on/after this ISO date")
     p.add_argument("--limit", type=int, help="download at most this many new documents")
     p.set_defaults(func=cmd_crawl)
+
+    p = sub.add_parser("import", help="add documents downloaded by hand (e.g. from an IR site that blocks crawlers)")
+    p.add_argument("ticker")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--kind", help="presentation, annual_report, ... (default: guessed from the file name)")
+    p.add_argument("--url", help="where the document was downloaded from; later crawls then skip it")
+    p.add_argument("--period-end", help="ISO date the document reports on (default: year in the file name)")
+    p.add_argument("--published", help="ISO date it was published")
+    p.add_argument("--title")
+    p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("extract", help="parse archived filings into facts.csv")
     p.add_argument("ticker")

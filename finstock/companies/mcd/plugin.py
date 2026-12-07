@@ -21,21 +21,34 @@ class McDonalds(CompanyPlugin):
     fiscal_year_end_month = 12
     sec_cik = 63908
     mapping_file = Path(__file__).with_name("mapping.toml")
-    # The IR site sits behind bot protection that refuses cloud / datacenter networks; run `finstock crawl MCD
-    # --source ir` from a normal (home or office) connection. The link rules match the document names used on the
-    # site; adjust them here if McDonald's renames its publications.
+    # The IR site sits behind bot protection that refuses automated clients on any network (robots.txt answers 403),
+    # so `--source ir` finds nothing; `--source wayback` gets archived copies of the same documents. The link rules
+    # match the document names used on the site; adjust them here if McDonald's renames its publications.
     ir_site = IrSite(
         start_urls=(f"{IR_BASE}.html",),
         follow_prefixes=(IR_BASE,),
+        # The site's PDFs live outside the investor pages; the ``wayback`` source lists archived copies from here.
+        document_prefixes=("corporate.mcdonalds.com/content/dam/sites/corp/nfl/pdf/",),
         rules=(
+            LinkRule("transcript", r"transcript"),
             LinkRule("annual_report", r"annual[-_ ]?report"),
             LinkRule("10-K", r"10-?k\b"),
             LinkRule("10-Q", r"10-?q\b"),
             LinkRule("earnings_release", r"investor[-_ ]?release|earnings[-_ ]?release|financial[-_ ]?results"),
             LinkRule("supplement", r"supplement|financial[-_ ]?information|data[-_ ]?book"),
-            LinkRule("presentation", r"presentation|investor[-_ ]?day|slides"),
+            LinkRule("press_release", r"press[-_ ]?release|dividend[-_ ]?release"),
+            LinkRule(
+                "presentation",
+                r"presentation|investor[-_ ]?(day|update|overview)|slides|\bdeck\b|(?<![a-z])iu[-_ ]?fact[-_ ]?sheet",
+            ),
         ),
-        exclude=(r"proxy", r"governance", r"code[-_ ]of[-_ ]conduct", r"esg|impact[-_ ]report"),
+        exclude=(
+            r"proxy",
+            r"governance",
+            r"code[-_ ]of[-_ ]conduct",
+            r"esg|impact[-_ ]?report|purpose[-_ ]?impact",
+            r"voting[-_ ]results",
+        ),
         max_depth=2,
     )
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import mimetypes
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -10,6 +12,9 @@ import pandas as pd
 
 from .crawl.archive import Archive
 from .crawl.http import AccessDenied, Fetcher, FetchError
+from .crawl.irsite import classify
+from .crawl.irsite import period_end as period_from_name
+from .models import Publication, PublicationRef
 from .parse.ixbrl import IxbrlError, parse_ixbrl
 from .parse.normalize import facts_table
 from .registry import get_plugin
@@ -26,7 +31,12 @@ def _blocked_hint(source: str) -> str:
             "SEC refuses clients without a contact address: set FINSTOCK_USER_AGENT, "
             'e.g. "finstock your.name@example.com"'
         )
-    return "The site blocks this network (common for cloud servers); run this crawler from a normal connection."
+    if source == "wayback":
+        return "The Wayback Machine refused the request; try again later."
+    return (
+        "The site refuses automated clients. Try --source wayback for archived copies, or download the documents "
+        "in a browser and add them with `finstock import`."
+    )
 
 
 @dataclass
@@ -46,7 +56,9 @@ def crawl(
     limit: int | None = None,
 ) -> CrawlReport:
     plugin = get_plugin(ticker)
-    fetch = fetch or Fetcher(min_interval=0.25 if source.startswith("edgar") else 1.0)
+    # SEC allows 10 requests a second; the Wayback Machine throttles bursts, so it gets the slowest pace.
+    interval = 0.25 if source.startswith("edgar") else 2.0 if source == "wayback" else 1.0
+    fetch = fetch or Fetcher(min_interval=interval)
     archive = Archive(data_dir(root), plugin.ticker)
     report = CrawlReport()
     try:
@@ -62,7 +74,7 @@ def crawl(
         if limit is not None and len(report.downloaded) >= limit:
             break
         try:
-            resp = fetch.get(ref.url)
+            resp = fetch.get(ref.fetch_url or ref.url)
         except AccessDenied as exc:
             report.errors.append(f"{exc}. {_blocked_hint(source)}")
             break
@@ -73,6 +85,47 @@ def crawl(
         report.downloaded.append(ref.url)
         log.info("downloaded %s %s", ref.kind, ref.url)
     return report
+
+
+def import_file(
+    ticker: str,
+    path: str | Path,
+    kind: str | None = None,
+    url: str | None = None,
+    period_end: str | None = None,
+    published: str | None = None,
+    title: str | None = None,
+    root: str | Path | None = None,
+) -> tuple[Publication, bool]:
+    """Add a document downloaded by hand to the archive. Returns the publication and whether it was new.
+
+    ``url`` should be the address the document was downloaded from: it becomes its identity, so the ``ir`` and
+    ``wayback`` sources skip it later. Without it the document is keyed by its content hash. ``kind`` defaults to
+    the IR link rules applied to the file name; ``period_end`` to the quarter or year in the file name.
+    """
+    plugin = get_plugin(ticker)
+    file = Path(path).expanduser().resolve()
+    content = file.read_bytes()
+    archive = Archive(data_dir(root), plugin.ticker)
+    key = url or f"local:sha256:{hashlib.sha256(content).hexdigest()}"
+    if key in archive:
+        return next(p for p in archive.publications() if p.url == key), False
+    if not kind and plugin.ir_site:
+        kind = classify(plugin.ir_site, file.name, file.name)  # None unless a document type (PDF, XLSX, ...)
+    if not kind:
+        raise ValueError(f"cannot tell what {file.name} is from its name; pass --kind (e.g. presentation)")
+    period_end = period_end or period_from_name(plugin.ir_site, file.name)
+    ref = PublicationRef(
+        url=key,
+        kind=kind,
+        source="manual",
+        period_end=period_end,
+        published=published,
+        title=title or file.stem,
+        fetch_url=file.as_uri(),
+    )
+    content_type = mimetypes.guess_type(file.name)[0] or ""
+    return archive.add(ref, content, content_type), True
 
 
 @dataclass
