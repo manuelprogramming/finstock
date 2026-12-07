@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "finstock"
+version = "0.1.0"
+description = "Single-stock analysis from company publications: per-company crawlers, XBRL extraction, validation"
+requires-python = ">=3.13"
+dependencies = [
+    "pandas>=2.2",
+    "lxml>=5.3",
+]
+
+[project.scripts]
+finstock = "finstock.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["finstock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --import-mode=importlib"
+pythonpath = ["tests"]
+
+# Same settings as the emfin workspace root, so the package can move into it unchanged.
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+ignore = ["S101", "B008", "S311", "SIM102"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105", "S106"]

@@ -1,0 +1,98 @@
+# finstock
+
+Single-stock analysis built from a company's own publications instead of a paid financial database.
+Each company gets its own crawler plugin. Downloaded documents are archived as-is, the numbers are extracted with
+full provenance (document, XBRL tag, filing date), checked, and turned into statements and analyst metrics.
+
+Built to move into the emfin uv workspace later (same Python, ruff and pytest conventions; public API in
+`finstock/api.py`).
+
+## Quick start
+
+```bash
+uv sync
+export FINSTOCK_USER_AGENT="finstock your.name@example.com"   # SEC requires a contact address
+uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/raw + manifest.json (incremental)
+uv run finstock extract MCD                    # inline XBRL -> data/MCD/facts.csv
+uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
+uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
+```
+
+From Python (this is the interface emfin will use):
+
+```python
+from finstock import api
+api.get_financials("MCD")               # concept x fiscal year (FY2015..FY2025)
+api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
+api.get_metrics("MCD")                  # margins, FCF, net debt / EBITDA, restaurant margins, ...
+api.get_facts("MCD")                    # every value with source URL, XBRL tag, filing date and notes
+```
+
+## Sources
+
+| source  | what                                                              | status for MCD |
+|---------|-------------------------------------------------------------------|----------------|
+| `edgar` | 10-K / 10-Q as filed with the SEC (the documents the IR site links to), inline XBRL | working, FY2015-today |
+| `ir`    | the company's investor-relations site: annual reports, investor releases, presentations (PDF) | crawler built, **not yet run against the live site** |
+
+McDonald's IR site (corporate.mcdonalds.com) sits behind bot protection that refuses cloud / datacenter networks,
+so `finstock crawl MCD --source ir` has to run from a normal home or office connection. The crawler honours
+robots.txt, rate-limits, and stops with a clear message on a 403; it does not try to get around blocking. Its link
+rules in `finstock/companies/mcd/plugin.py` are a first guess and will need adjusting after the first real run.
+PDF extraction (earnings-release KPIs) is the next milestone.
+
+## How it works
+
+```
+finstock/
+  api.py            public read-only interface (no network)
+  cli.py            finstock crawl | extract | validate | show | list
+  pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
+  plugin.py         CompanyPlugin base class + concept mapping loader
+  concepts.toml     canonical concepts -> US-GAAP tags (in order of preference)
+  parse/            pure: ixbrl.py (inline XBRL), normalize.py (statements), links.py
+  crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py
+  validate.py       checks; analysis.py metrics; store.py facts.csv
+  companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags)
+```
+
+Extraction rules worth knowing:
+
+- Only company-level facts (no XBRL dimensions) feed the statements; segment data is in the filings for later use.
+- The same period appears in several filings. The preferred tag wins, then the most recent filing, so restated
+  figures replace the originals.
+- Quarterly flows not reported directly (fourth quarter, most cash-flow quarters) are year-to-date differences.
+  If a directly reported quarter comes from an older filing than the year-to-date values, the derived value wins;
+  this keeps restated years consistent (McDonald's restated 2019 revenues in 2020).
+- Filing errors are repaired and noted in `facts.csv` (`note` column): McDonald's tags its share counts in millions
+  without a scale (716.4 instead of 716,400,000); SEC's own dataset carries the same error.
+- If a company reports only the parts of a line item, a mapping can declare `components` that add up to it
+  (McDonald's SG&A 2020-2023, company-operated expenses before 2024).
+
+Current MCD result: 38 filings parsed (10-K/10-Q since mid-2017; older ones are not inline XBRL),
+FY2015-FY2025 income and cash-flow statements (complete balance sheets from FY2016), quarterly from 2016Q1 to 2026Q3. `validate` gives 728 checks ok, 0 failed. The 44 warnings are
+the share-count scaling above, two $4M rounding differences, and real year-over-year swings.
+
+## Adding a company
+
+1. `finstock/companies/<ticker>/plugin.py`: subclass `CompanyPlugin` and decorate it with `@register`. Set the
+   ticker, name, `sec_cik` (for SEC filers) and an `IrSite` (start pages, link rules).
+2. `mapping.toml`: company-specific tags (`<prefix>:...`) and overrides of `concepts.toml`.
+3. Import it in `registry._load_builtin`.
+4. Run `crawl`, `extract` and `validate`, then fix the mapping until validation is clean.
+
+Non-US companies: EU issuers publish ESEF annual reports as inline XBRL, so `parse/ixbrl.py` applies unchanged.
+Only the source (`ir` or a filings.xbrl.org adapter) and an IFRS concept mapping are new.
+
+## Development
+
+```bash
+uv run pytest              # offline: synthetic inline XBRL built in tests/conftest.py
+uv run ruff check . && uv run ruff format --check .
+```
+
+## Integration into emfin (later)
+
+- Move `finstock/` into the emfin workspace (`[tool.uv.workspace] members`), so `finapi` depends on `finstock`.
+- Replace `store.py` with a `findb` repository. Add `finapi refresh-stocks` next to `refresh-datasets`, a
+  `routers/stock.py` with stable `detail.code` errors, and a German finpage route (e.g. `/aktienanalyse`).

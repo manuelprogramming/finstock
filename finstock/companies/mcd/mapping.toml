@@ -1,0 +1,59 @@
+# McDonald's-specific tags (mcd:*) and preferences over the default mapping.
+# Checked against the inline-XBRL 10-K filings for fiscal 2017-2025.
+
+[concepts.depreciation_amortization]
+# us-gaap:DepreciationDepletionAndAmortization is only the SG&A line at McDonald's; total D&A is on the cash flow.
+tags = ["us-gaap:DepreciationAndAmortization"]
+
+[concepts.sga]
+# 2020-2023 filings tag only the two SG&A lines (depreciation and amortization, other), not their total.
+tags = ["us-gaap:SellingGeneralAndAdministrativeExpense"]
+components = ["us-gaap:OtherSellingGeneralAndAdministrativeExpense", "us-gaap:DepreciationDepletionAndAmortization"]
+
+[concepts.pretax_income]
+tags = [
+    "mcd:IncomeLossFromContinuingOperationsBeforeIncomeTaxes",
+    "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+]
+
+[concepts.company_operated_sales]
+label = "Sales by company-operated restaurants"
+statement = "income"
+tags = ["mcd:SalesbyCompanyoperatedrestaurants", "us-gaap:SalesRevenueGoodsNet"]
+
+[concepts.franchised_revenues]
+label = "Revenues from franchised restaurants"
+statement = "income"
+tags = ["mcd:Revenuesfromfranchisedrestaurants", "us-gaap:FranchiseRevenue"]
+
+[concepts.other_revenues]
+label = "Other revenues"
+statement = "income"
+tags = ["mcd:OtherRevenues"]
+
+[concepts.company_operated_expenses]
+label = "Company-operated restaurant expenses"
+statement = "income"
+tags = ["mcd:CompanyOperatedRestaurantExpenses"]
+# Before 2024 only the three expense lines are tagged.
+components = ["mcd:FoodAndPaperCosts", "mcd:PayrollAndEmployeeBenefits", "mcd:OccupancyAndOtherOperatingExpenses"]
+
+[concepts.food_and_paper]
+label = "Food & paper"
+statement = "income"
+tags = ["mcd:FoodAndPaperCosts"]
+
+[concepts.payroll]
+label = "Payroll & employee benefits"
+statement = "income"
+tags = ["mcd:PayrollAndEmployeeBenefits"]
+
+[concepts.occupancy_other]
+label = "Occupancy & other operating expenses"
+statement = "income"
+tags = ["mcd:OccupancyAndOtherOperatingExpenses"]
+
+[concepts.franchised_occupancy]
+label = "Franchised restaurants - occupancy expenses"
+statement = "income"
+tags = ["mcd:Franchisedrestaurantsoccupancyexpenses", "us-gaap:FranchiseCosts"]

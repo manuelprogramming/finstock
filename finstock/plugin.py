@@ -1,0 +1,79 @@
+"""Base class for company plugins: where a company publishes, and how its line items map to our concepts."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .crawl import edgar
+from .crawl.http import Fetcher
+from .crawl.irsite import IrSite, walk
+from .models import PublicationRef
+
+DEFAULT_MAPPING = Path(__file__).with_name("concepts.toml")
+
+
+@dataclass(frozen=True)
+class Concept:
+    key: str
+    label: str
+    statement: str  # "income", "balance", "cashflow", "per_share", "kpi"
+    tags: tuple[str, ...]  # XBRL tags in order of preference
+    additive: bool = True  # quarters of a flow can be derived from year-to-date differences
+    components: tuple[str, ...] = ()  # tags that add up to the concept, used when no tag in ``tags`` is reported
+
+
+def load_mapping(*paths: Path) -> dict[str, Concept]:
+    """Concepts from the default mapping, overridden / extended by company mappings (later files win)."""
+    concepts: dict[str, Concept] = {}
+    for path in paths:
+        data = tomllib.loads(Path(path).read_text())
+        for key, spec in data.get("concepts", {}).items():
+            base = concepts.get(key)
+            concepts[key] = Concept(
+                key=key,
+                label=spec.get("label", base.label if base else key),
+                statement=spec.get("statement", base.statement if base else "other"),
+                tags=tuple(spec.get("tags", base.tags if base else ())),
+                additive=spec.get("additive", base.additive if base else True),
+                components=tuple(spec.get("components", base.components if base else ())),
+            )
+    return concepts
+
+
+class CompanyPlugin:
+    """Subclass per company. Set the class attributes; override methods only where the company differs."""
+
+    ticker: str = ""
+    name: str = ""
+    currency: str = "USD"
+    fiscal_year_end_month: int = 12
+    sec_cik: int | None = None  # set for SEC filers
+    ir_site: IrSite | None = None
+    mapping_file: Path | None = None
+    edgar_forms: tuple[str, ...] = ("10-K", "10-Q")
+    extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
+
+    def concepts(self) -> dict[str, Concept]:
+        files = [DEFAULT_MAPPING] + ([self.mapping_file] if self.mapping_file else [])
+        return load_mapping(*files)
+
+    def sources(self) -> list[str]:
+        return [s for s, ok in (("edgar", self.sec_cik), ("ir", self.ir_site)) if ok]
+
+    def discover(self, fetch: Fetcher, source: str, since: str = "") -> list[PublicationRef]:
+        if source == "edgar":
+            if not self.sec_cik:
+                raise ValueError(f"{self.ticker} has no SEC CIK")
+            return edgar.filings(fetch, self.sec_cik, self.edgar_forms, since)
+        if source == "ir":
+            if not self.ir_site:
+                raise ValueError(f"{self.ticker} has no IR site configuration")
+            refs = walk(self.ir_site, lambda url: fetch.get(url).content)
+            return [r for r in refs if not since or (r.period_end or "9999") >= since]
+        raise ValueError(f"unknown source {source!r}")
+
+    def extra_metrics(self, wide):  # noqa: ANN001 - pandas DataFrame, kept import-free here
+        """Company-specific derived rows (e.g. restaurant margins); default: none."""
+        return None

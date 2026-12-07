@@ -1,0 +1,37 @@
+"""Extracted facts per ticker, stored as ``<data>/<TICKER>/facts.csv`` (a findb repository can replace this later)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pandas as pd
+
+from .parse.normalize import FACT_COLUMNS
+
+DATA_ENV = "FINSTOCK_DATA"
+
+
+def data_dir(path: str | Path | None = None) -> Path:
+    return Path(path or os.environ.get(DATA_ENV) or "data")
+
+
+def facts_path(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "facts.csv"
+
+
+def save_facts(ticker: str, facts: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = facts_path(ticker, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    facts.to_csv(path, index=False)
+    return path
+
+
+def load_facts(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    path = facts_path(ticker, root)
+    if not path.exists():
+        raise FileNotFoundError(f"no extracted data for {ticker.upper()} in {path.parent}; run `finstock extract`")
+    df = pd.read_csv(path, dtype={"start": "string", "end": "string", "note": "string", "fact_id": "string"})
+    df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
+    df["note"] = df["note"].fillna("")
+    return df[FACT_COLUMNS]

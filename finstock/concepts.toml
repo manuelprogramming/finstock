@@ -1,0 +1,173 @@
+# Canonical concepts and the US-GAAP tags that carry them, in order of preference.
+# Company mappings (finstock/companies/<ticker>/mapping.toml) override or extend these.
+# Signs follow the filings: expenses and payments (capex, dividends, buybacks) are positive amounts.
+
+# --- Income statement -------------------------------------------------------------------------------------------
+[concepts.revenue]
+label = "Total revenues"
+statement = "income"
+tags = ["us-gaap:Revenues", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:SalesRevenueNet"]
+
+[concepts.total_costs]
+label = "Total operating costs and expenses"
+statement = "income"
+tags = ["us-gaap:CostsAndExpenses", "us-gaap:OperatingExpenses"]
+
+[concepts.sga]
+label = "Selling, general & administrative"
+statement = "income"
+tags = ["us-gaap:SellingGeneralAndAdministrativeExpense", "us-gaap:GeneralAndAdministrativeExpense"]
+
+[concepts.operating_income]
+label = "Operating income"
+statement = "income"
+tags = ["us-gaap:OperatingIncomeLoss"]
+
+[concepts.interest_expense]
+label = "Interest expense"
+statement = "income"
+tags = ["us-gaap:InterestExpense", "us-gaap:InterestExpenseNonoperating", "us-gaap:InterestExpenseDebt"]
+
+[concepts.pretax_income]
+label = "Income before income taxes"
+statement = "income"
+tags = [
+    "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+    "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+]
+
+[concepts.income_tax]
+label = "Income tax expense"
+statement = "income"
+tags = ["us-gaap:IncomeTaxExpenseBenefit"]
+
+[concepts.net_income]
+label = "Net income"
+statement = "income"
+tags = ["us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss"]
+
+[concepts.eps_basic]
+label = "EPS basic"
+statement = "per_share"
+tags = ["us-gaap:EarningsPerShareBasic"]
+additive = false
+
+[concepts.eps_diluted]
+label = "EPS diluted"
+statement = "per_share"
+tags = ["us-gaap:EarningsPerShareDiluted"]
+additive = false
+
+[concepts.dividends_per_share]
+label = "Dividends declared per share"
+statement = "per_share"
+tags = ["us-gaap:CommonStockDividendsPerShareDeclared"]
+
+[concepts.shares_basic]
+label = "Weighted avg. shares basic"
+statement = "per_share"
+tags = ["us-gaap:WeightedAverageNumberOfSharesOutstandingBasic"]
+additive = false
+
+[concepts.shares_diluted]
+label = "Weighted avg. shares diluted"
+statement = "per_share"
+tags = ["us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding"]
+additive = false
+
+# --- Balance sheet (instants; never derived) ----------------------------------------------------------------------
+[concepts.cash]
+label = "Cash and equivalents"
+statement = "balance"
+tags = ["us-gaap:CashAndCashEquivalentsAtCarryingValue"]
+
+[concepts.receivables]
+label = "Receivables"
+statement = "balance"
+tags = ["us-gaap:AccountsNotesAndLoansReceivableNetCurrent", "us-gaap:AccountsReceivableNetCurrent"]
+
+[concepts.current_assets]
+label = "Total current assets"
+statement = "balance"
+tags = ["us-gaap:AssetsCurrent"]
+
+[concepts.ppe_net]
+label = "Property and equipment, net"
+statement = "balance"
+tags = ["us-gaap:PropertyPlantAndEquipmentNet"]
+
+[concepts.goodwill]
+label = "Goodwill"
+statement = "balance"
+tags = ["us-gaap:Goodwill"]
+
+[concepts.total_assets]
+label = "Total assets"
+statement = "balance"
+tags = ["us-gaap:Assets"]
+
+[concepts.current_liabilities]
+label = "Total current liabilities"
+statement = "balance"
+tags = ["us-gaap:LiabilitiesCurrent"]
+
+[concepts.short_term_debt]
+label = "Current maturities of long-term debt"
+statement = "balance"
+tags = ["us-gaap:LongTermDebtCurrent", "us-gaap:DebtCurrent"]
+
+[concepts.long_term_debt]
+label = "Long-term debt"
+statement = "balance"
+tags = ["us-gaap:LongTermDebtNoncurrent"]
+
+[concepts.total_liabilities]
+label = "Total liabilities"
+statement = "balance"
+tags = ["us-gaap:Liabilities"]
+
+[concepts.equity]
+label = "Total shareholders' equity"
+statement = "balance"
+tags = ["us-gaap:StockholdersEquity", "us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]
+
+[concepts.liabilities_and_equity]
+label = "Total liabilities and equity"
+statement = "balance"
+tags = ["us-gaap:LiabilitiesAndStockholdersEquity"]
+
+# --- Cash flow statement ------------------------------------------------------------------------------------------
+[concepts.depreciation_amortization]
+label = "Depreciation and amortization"
+statement = "cashflow"
+tags = ["us-gaap:DepreciationDepletionAndAmortization", "us-gaap:DepreciationAndAmortization"]
+
+[concepts.operating_cash_flow]
+label = "Cash from operations"
+statement = "cashflow"
+tags = ["us-gaap:NetCashProvidedByUsedInOperatingActivities"]
+
+[concepts.capex]
+label = "Capital expenditures"
+statement = "cashflow"
+tags = ["us-gaap:PaymentsToAcquirePropertyPlantAndEquipment", "us-gaap:PaymentsToAcquireProductiveAssets"]
+
+[concepts.investing_cash_flow]
+label = "Cash from investing"
+statement = "cashflow"
+tags = ["us-gaap:NetCashProvidedByUsedInInvestingActivities"]
+
+[concepts.dividends_paid]
+label = "Dividends paid"
+statement = "cashflow"
+tags = ["us-gaap:PaymentsOfDividendsCommonStock", "us-gaap:PaymentsOfDividends"]
+
+[concepts.buybacks]
+label = "Share repurchases"
+statement = "cashflow"
+tags = ["us-gaap:PaymentsForRepurchaseOfCommonStock"]
+
+[concepts.financing_cash_flow]
+label = "Cash from financing"
+statement = "cashflow"
+tags = ["us-gaap:NetCashProvidedByUsedInFinancingActivities"]
