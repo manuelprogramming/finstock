@@ -13,6 +13,7 @@ Built to move into the emfin uv workspace later (same Python, ruff and pytest co
 uv sync
 export FINSTOCK_USER_AGENT="finstock your.name@example.com"   # SEC requires a contact address
 uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/raw + manifest.json (incremental)
+uv run finstock crawl MCD --source edgar-8k --since 2016-01-01   # earnings releases, investor updates (8-K exhibits)
 uv run finstock extract MCD                    # inline XBRL -> data/MCD/facts.csv
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
@@ -22,10 +23,11 @@ From Python (this is the interface emfin will use):
 
 ```python
 from finstock import api
-api.get_financials("MCD")               # concept x fiscal year (FY2015..FY2025)
+
+api.get_financials("MCD")  # concept x fiscal year (FY2015..FY2025)
 api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
-api.get_metrics("MCD")                  # margins, FCF, net debt / EBITDA, restaurant margins, ...
-api.get_facts("MCD")                    # every value with source URL, XBRL tag, filing date and notes
+api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, ...
+api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
 ```
 
 ## Sources
@@ -33,13 +35,17 @@ api.get_facts("MCD")                    # every value with source URL, XBRL tag,
 | source  | what                                                              | status for MCD |
 |---------|-------------------------------------------------------------------|----------------|
 | `edgar` | 10-K / 10-Q as filed with the SEC (the documents the IR site links to), inline XBRL | working, FY2015-today |
+| `edgar-8k` | 8-K exhibits (EX-99): earnings releases and supplements (item 2.02), investor updates and other releases furnished under Reg FD (item 7.01) | working, 2016-today |
 | `ir`    | the company's investor-relations site: annual reports, investor releases, presentations (PDF) | crawler built, **not yet run against the live site** |
 
 McDonald's IR site (corporate.mcdonalds.com) sits behind bot protection that refuses cloud / datacenter networks,
-so `finstock crawl MCD --source ir` has to run from a normal home or office connection. The crawler honours
-robots.txt, rate-limits, and stops with a clear message on a 403; it does not try to get around blocking. Its link
+so `finstock crawl MCD --source ir` has to run from a normal home or office connection. Its link
 rules in `finstock/companies/mcd/plugin.py` are a first guess and will need adjusting after the first real run.
-PDF extraction (earnings-release KPIs) is the next milestone.
+The `edgar-8k` source covers what the IR site would add for every SEC filer. For MCD (2016 onwards) it finds 116
+exhibits: every quarterly investor release with its supplemental information, and the releases from each investor
+event (2017 growth plan, 2020 "Accelerating the Arches", 2023 and 2026 investor updates) with their headline targets.
+McDonald's does not file its investor-day slide decks; those exist only on the IR site. Each run requests one filing
+index per 8-K (about 120 for MCD since 2016). Extracting the release KPIs is the next milestone.
 
 ## How it works
 

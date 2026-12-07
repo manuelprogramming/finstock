@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("crawl", help="download publications into the raw archive")
     p.add_argument("ticker")
-    p.add_argument("--source", default="edgar", choices=["edgar", "ir", "all"])
+    p.add_argument("--source", default="edgar", choices=["edgar", "edgar-8k", "ir", "all"])
     p.add_argument("--since", default="", help="only publications for periods ending on/after this ISO date")
     p.add_argument("--limit", type=int, help="download at most this many new documents")
     p.set_defaults(func=cmd_crawl)

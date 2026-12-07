@@ -53,6 +53,7 @@ class CompanyPlugin:
     ir_site: IrSite | None = None
     mapping_file: Path | None = None
     edgar_forms: tuple[str, ...] = ("10-K", "10-Q")
+    edgar_8k_items: tuple[str, ...] = edgar.DEFAULT_8K_ITEMS  # 8-K items whose exhibits ``edgar-8k`` archives
     extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
 
     def concepts(self) -> dict[str, Concept]:
@@ -60,13 +61,17 @@ class CompanyPlugin:
         return load_mapping(*files)
 
     def sources(self) -> list[str]:
-        return [s for s, ok in (("edgar", self.sec_cik), ("ir", self.ir_site)) if ok]
+        return [s for s, ok in (("edgar", self.sec_cik), ("edgar-8k", self.sec_cik), ("ir", self.ir_site)) if ok]
 
     def discover(self, fetch: Fetcher, source: str, since: str = "") -> list[PublicationRef]:
         if source == "edgar":
             if not self.sec_cik:
                 raise ValueError(f"{self.ticker} has no SEC CIK")
             return edgar.filings(fetch, self.sec_cik, self.edgar_forms, since)
+        if source == "edgar-8k":
+            if not self.sec_cik:
+                raise ValueError(f"{self.ticker} has no SEC CIK")
+            return edgar.eight_k_exhibits(fetch, self.sec_cik, since, self.edgar_8k_items)
         if source == "ir":
             if not self.ir_site:
                 raise ValueError(f"{self.ticker} has no IR site configuration")

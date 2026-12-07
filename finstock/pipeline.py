@@ -21,7 +21,7 @@ XBRL_KINDS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
 
 
 def _blocked_hint(source: str) -> str:
-    if source == "edgar":
+    if source.startswith("edgar"):
         return (
             "SEC refuses clients without a contact address: set FINSTOCK_USER_AGENT, "
             'e.g. "finstock your.name@example.com"'
@@ -46,7 +46,7 @@ def crawl(
     limit: int | None = None,
 ) -> CrawlReport:
     plugin = get_plugin(ticker)
-    fetch = fetch or Fetcher(min_interval=0.25 if source == "edgar" else 1.0)
+    fetch = fetch or Fetcher(min_interval=0.25 if source.startswith("edgar") else 1.0)
     archive = Archive(data_dir(root), plugin.ticker)
     report = CrawlReport()
     try:

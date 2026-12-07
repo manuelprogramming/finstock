@@ -154,3 +154,93 @@ def test_fetcher_rejects_non_http_urls():
 def test_user_agent_from_environment(monkeypatch):
     monkeypatch.setenv(http.USER_AGENT_ENV, "finstock tester@example.com")
     assert http.Fetcher().user_agent == "finstock tester@example.com"
+
+
+EIGHT_K_SUBMISSIONS = {
+    "filings": {
+        "recent": {
+            "accessionNumber": ["0000063908-23-000112", "0000063908-23-000100", "0000063908-23-000090"],
+            "filingDate": ["2023-12-06", "2023-10-30", "2023-10-02"],
+            "reportDate": ["2023-12-06", "2023-10-30", "2023-09-28"],
+            "form": ["8-K", "8-K", "8-K"],
+            "items": ["7.01,9.01", "2.02,9.01", "8.01,9.01"],
+        },
+        "files": [],
+    },
+}
+
+INDEX_PAGE = b"""<html><body>
+<table class="tableFile" summary="Document Format Files">
+<tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>
+<tr><td>1</td><td>8-K</td><td><a href="/ix?doc=/Archives/edgar/data/63908/000006390823000100/mcd-20231030.htm">
+  mcd-20231030.htm</a> iXBRL</td><td>8-K</td><td>1</td></tr>
+<tr><td>2</td><td>INVESTOR RELEASE</td><td><a href="/Archives/edgar/data/63908/000006390823000100/exhibit991.htm">
+  exhibit991.htm</a></td><td>EX-99.1</td><td>1</td></tr>
+<tr><td>3</td><td>SUPPLEMENTAL INFORMATION</td><td>
+  <a href="/Archives/edgar/data/63908/000006390823000100/exhibit992.htm">exhibit992.htm</a></td><td>EX-99.2</td>
+  <td>1</td></tr>
+<tr><td>4</td><td>GRAPHIC</td><td><a href="/Archives/edgar/data/63908/000006390823000100/logo.jpg">logo.jpg</a></td>
+  <td>GRAPHIC</td><td>1</td></tr>
+</table>
+<table class="tableFile" summary="Data Files">
+<tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>
+<tr><td>5</td><td>XBRL SCHEMA</td><td><a href="/Archives/edgar/data/63908/000006390823000100/mcd.xsd">mcd.xsd</a></td>
+  <td>EX-101.SCH</td><td>1</td></tr>
+</table></body></html>"""
+
+
+def test_parse_current_reports_filters_items_and_since():
+    reports = edgar.parse_current_reports(EIGHT_K_SUBMISSIONS, ("2.02", "7.01"))
+    assert [r.items for r in reports] == [("7.01", "9.01"), ("2.02", "9.01")]
+    assert [r.accession for r in edgar.parse_current_reports(EIGHT_K_SUBMISSIONS, ("2.02",), since="2023-11-01")] == []
+
+
+def test_parse_filing_index_skips_data_files():
+    base = "https://www.sec.gov/Archives/edgar/data/63908/000006390823000100/0000063908-23-000100-index.htm"
+    exhibits = edgar.parse_filing_index(INDEX_PAGE, base)
+    assert [e.type for e in exhibits] == ["8-K", "EX-99.1", "EX-99.2", "GRAPHIC"]
+    assert exhibits[0].url == "https://www.sec.gov/Archives/edgar/data/63908/000006390823000100/mcd-20231030.htm"
+    assert exhibits[1].description == "INVESTOR RELEASE"
+
+
+def test_classify_exhibits():
+    results = edgar.CurrentReport("a", "8-K", "2023-10-30", "2023-10-30", ("2.02", "9.01"))
+    reg_fd = edgar.CurrentReport("b", "8-K", "2023-12-06", "2023-12-06", ("7.01", "9.01"))
+
+    def ex(type_, description, document="x.htm"):
+        return edgar.Exhibit(f"https://www.sec.gov/{document}", type_, description, document)
+
+    assert edgar.classify_exhibit(results, ex("8-K", "8-K")) is None
+    assert edgar.classify_exhibit(results, ex("GRAPHIC", "GRAPHIC")) is None
+    assert edgar.classify_exhibit(results, ex("EX-99.1", "INVESTOR RELEASE")) == "earnings_release"
+    assert edgar.classify_exhibit(results, ex("EX-99.2", "SUPPLEMENTAL INFORMATION")) == "supplement"
+    update = ex("EX-99.1", "EX-99.1", "exhibit991-investorupdate2.htm")
+    assert edgar.classify_exhibit(reg_fd, update) == "investor_update"
+    assert edgar.classify_exhibit(reg_fd, ex("EX-99.2", "INVESTOR PRESENTATION")) == "presentation"
+    assert edgar.classify_exhibit(reg_fd, ex("EX-99.1", "PRESS RELEASE")) == "press_release"
+    assert edgar.classify_exhibit(reg_fd, ex("EX-99.2", "SUPPLEMENTAL INFORMATION")) == "supplement"
+    assert edgar.classify_exhibit(reg_fd, ex("EX-99.1", "EX-99.1")) == "exhibit"
+
+
+def test_eight_k_exhibits_reads_each_filing_index():
+    index_url = edgar.FILING_INDEX_URL.format(
+        cik=63908, accession="000006390823000100", accession_dashed="0000063908-23-000100"
+    )
+    other_url = edgar.FILING_INDEX_URL.format(
+        cik=63908, accession="000006390823000112", accession_dashed="0000063908-23-000112"
+    )
+    fetch = FakeFetcher(
+        {
+            edgar.SUBMISSIONS_URL.format(cik=63908): json.dumps(EIGHT_K_SUBMISSIONS).encode(),
+            index_url: INDEX_PAGE,
+            other_url: b"<html><body></body></html>",
+        }
+    )
+    refs = edgar.eight_k_exhibits(fetch, 63908)
+    assert [(r.kind, r.period_end, r.published) for r in refs] == [
+        ("earnings_release", "2023-09-30", "2023-10-30"),
+        ("supplement", "2023-09-30", "2023-10-30"),
+    ]
+    assert all(r.source == "edgar-8k" for r in refs)
+    assert "8.01" not in "".join(fetch.calls)  # the 8.01 filing is not requested
+    assert len(fetch.calls) == 3
