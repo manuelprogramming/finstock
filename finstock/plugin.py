@@ -57,6 +57,9 @@ class CompanyPlugin:
     extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
     kpi_kinds: frozenset[str] = frozenset()  # publication kinds that extract_kpis reads (e.g. {"supplement"})
     kpi_labels: dict[str, str] = {}  # labels for KPI keys
+    # Release tables with segment results (revenues, margins, operating income) rather than operating KPIs; the
+    # values are in kpis.csv all the same, `show --results` lists them apart from `--kpis`.
+    result_tables: frozenset[str] = frozenset()
     segment_labels: dict[str, str] = {}  # labels for KPI segment keys
 
     def concepts(self) -> dict[str, Concept]:

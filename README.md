@@ -21,6 +21,7 @@ uv run finstock validate MCD                   # accounting identities, quarter 
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
 uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
+uv run finstock show MCD --quarterly --results # release tables: revenues, margins, currency effects by segment
 ```
 
 From Python (this is the interface emfin will use):
@@ -139,6 +140,34 @@ restaurants, franchise types add up, and systemwide sales growth matches franchi
 company-operated sales (10-K/10-Q) within a point. All pass. The 19 warnings are restatements, all real:
 McDonald's restated its 2017 comparable sales when it changed how it treats hyperinflationary markets (2018), its
 2021 restaurant counts, and some 2010 country counts.
+
+### Segment results from the releases
+
+The same supplements break down the results by segment, every quarter, with more detail than the 10-K/10-Q.
+`extract` reads these tables into `kpis.csv` too (`show --results` lists them):
+
+| table | values, by segment unless noted | periods |
+|---|---|---|
+| revenues | company-operated sales, franchised revenues, their sum; other revenues and total revenues (company) | 2009- |
+| restaurant margins | franchised and company-operated margins ($; as % of the revenues they come from until 2019) | 2009- |
+| SG&A, operating income | $ by segment (SG&A in fourth-quarter reports); operating margin (company, from 2019) | 2009- |
+| % change excluding currency translation | for each of the above (`..._growth_cc`) | 2010- |
+| impact of foreign currency translation | effect on revenues, margins, SG&A, operating income, net income, EPS (company) | 2010- |
+| company-operated costs as % of sales | food & paper, payroll & benefits, occupancy & other (company) | 2009-2019 |
+
+Each section has a table for the quarter, then one without a heading for the year-to-date; a table without a heading
+belongs to the section above it, unless that section is a reconciliation or other income table, which are not read.
+From 2019 the reports show other revenues apart, and "Total revenues" by segment becomes franchised revenues plus
+company-operated sales (`restaurant_revenues`). Since 2019 they leave the company-operated margin of the
+developmental licensed markets blank; it is not derived.
+
+For MCD: 9,030 values from the same 67 supplements. `validate` adds 2,287 checks. Within each report, segments add
+up to the total (when every segment is given), franchised plus company-operated add up, and the operating margin
+is operating income over revenues. Against the filings, 1,184 release figures (revenues, operating income, sales,
+SG&A, company and segments) equal the 10-K/10-Q values to $1M. The 23 that differ are warnings: in 2020
+McDonald's moved some income to other revenues and recast 2019 revenues by segment in its filings, while the 2019
+releases keep the original figures. The 2019 total revenues restated in the 2020 releases (7 more warnings) are the
+same change.
 
 Other companies: implement `CompanyPlugin.extract_kpis` (and set `kpi_kinds`) with the helpers in
 `parse/tables.py` and `parse/kpis.py`; release layouts differ too much for one generic reader.

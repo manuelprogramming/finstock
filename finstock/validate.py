@@ -252,3 +252,96 @@ def segment_checks(segments: pd.DataFrame, facts: pd.DataFrame) -> list[Check]:
         detail = f"{s / 1e6:,.1f} vs {t / 1e6:,.1f} million ({', '.join(sorted(group['segment']))})"
         out.append(Check(f"segments add up ({concept.replace('_', ' ')})", period, "ok" if ok else "fail", detail))
     return out
+
+
+RESULT_MONEY = (  # release KPIs in currency that add up across segments
+    "revenue",
+    "restaurant_revenues",
+    "franchised_revenues",
+    "company_operated_sales",
+    "restaurant_margin",
+    "franchised_margin",
+    "company_operated_margin",
+    "sga",
+    "operating_income",
+)
+RESULT_PARTS = (  # total <- parts, within one report and segment
+    ("restaurant_revenues", ("franchised_revenues", "company_operated_sales")),
+    ("restaurant_margin", ("franchised_margin", "company_operated_margin")),
+)
+FILED_PAIRS = ("revenue", "operating_income", "franchised_revenues", "company_operated_sales", "sga")
+
+
+def release_result_checks(kpis: pd.DataFrame, facts: pd.DataFrame, segments: pd.DataFrame) -> list[Check]:
+    """Checks on the segment results read from the releases (revenues, margins, SG&A, operating income).
+
+    Within each report, segments add up to the total (where the report gives every segment: since 2019 the
+    company-operated margin of the developmental licensed markets is left blank) and franchised plus
+    company-operated add up. Against the filings, release figures equal the 10-K/10-Q values; a difference up to 5%
+    between documents filed at different times is a later restatement or reclassification (warn), more fails.
+    """
+    if kpis.empty:
+        return []
+    out: list[Check] = []
+    k = kpis.assign(months=kpis["months"].fillna(0))
+    keys = ["url", "end", "months"]
+    expected = {
+        key: set(group["segment"]) - {"total"} for key, group in k[k["kpi"] == "franchised_revenues"].groupby(keys)
+    }
+    for (kpi, *key), group in k[k["kpi"].isin(RESULT_MONEY)].groupby(["kpi", *keys]):
+        total, parts = group[group["segment"] == "total"], group[group["segment"] != "total"]
+        if len(total) != 1 or set(parts["segment"]) != expected.get(tuple(key), set(parts["segment"])):
+            continue
+        if c := _sum_check(f"segments add up ({kpi.replace('_', ' ')})", parts, total.iloc[0], 2e6, 2e-3):
+            out.append(c)
+
+    money = k[k["kpi"].isin(RESULT_MONEY)]
+    for (*_, seg), group in money.groupby([*keys, "segment"]):
+        for total_kpi, part_kpis in RESULT_PARTS:
+            total, parts = group[group["kpi"] == total_kpi], group[group["kpi"].isin(part_kpis)]
+            if len(total) == 1 and len(parts) == len(part_kpis):
+                name = f"{' + '.join(p.replace('_', ' ') for p in part_kpis)} = {total_kpi.replace('_', ' ')} ({seg})"
+                if c := _sum_check(name, parts, total.iloc[0], 2e6, 2e-3):
+                    out.append(c)
+
+    # Operating margin = operating income / revenues.
+    whole = k[k["segment"] == "total"].set_index(["kpi", "end", "months"])["value"]
+    for (_, end, months), margin in whole[whole.index.get_level_values(0) == "operating_margin"].items():
+        if ("operating_income", end, months) in whole.index and ("revenue", end, months) in whole.index:
+            calc = whole[("operating_income", end, months)] / whole[("revenue", end, months)]
+            period = _kpi_period(k[(k["end"] == end) & (k["months"] == months)].iloc[0])
+            ok = abs(calc - margin) <= 0.0006
+            out.append(
+                Check(
+                    "operating margin = operating income / revenues",
+                    period,
+                    "ok" if ok else "fail",
+                    f"{calc:.2%} computed vs {margin:.1%} reported",
+                )
+            )
+
+    # Against the filings: company totals in facts.csv, segments in segments.csv.
+    filed = pd.concat([facts.assign(segment="total"), segments])
+    filed = filed.assign(months=filed["months"].fillna(0)).rename(columns={"concept": "kpi"})
+    cols = ["kpi", "segment", "end", "months"]
+    both = k[k["kpi"].isin(FILED_PAIRS)].merge(
+        filed[[*cols, "value", "filed"]].drop_duplicates(cols), on=cols, suffixes=("", "_filed")
+    )
+    for _, row in both.iterrows():
+        diff = row["value"] - row["value_filed"]
+        if abs(diff) <= 1e6:
+            status = "ok"
+        elif abs(diff) <= 0.05 * abs(row["value_filed"]) and row["filed"] != row["filed_filed"]:
+            status = "warn"
+        else:
+            status = "fail"
+        out.append(
+            Check(
+                f"release = filing ({row['kpi'].replace('_', ' ')}, {row['segment']})",
+                _kpi_period(row),
+                status,
+                f"{row['value'] / 1e6:,.1f} (release {row['filed']}) vs {row['value_filed'] / 1e6:,.1f} million "
+                f"(filing {row['filed_filed']})",
+            )
+        )
+    return out

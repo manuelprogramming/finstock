@@ -59,6 +59,7 @@ class McDonalds(CompanyPlugin):
     # (8-K item 2.02, exhibit 99.2); see kpis.py.
     kpi_kinds = frozenset({"supplement"})
     kpi_labels = kpis.KPI_LABELS
+    result_tables = frozenset(kpis.RESULT_SECTIONS)
     segment_labels = kpis.SEGMENT_LABELS
 
     # XBRL members of the business segments axis -> the segment keys of the release KPIs.

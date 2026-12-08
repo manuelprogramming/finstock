@@ -104,10 +104,6 @@ def get_segments(ticker: str, freq: str = "annual", root: str | Path | None = No
 def labels(ticker: str) -> dict[str, str]:
     """Human-readable labels for concept, metric, KPI and KPI segment keys."""
     plugin = get_plugin(ticker)
-    return (
-        {k: c.label for k, c in plugin.concepts().items()}
-        | analysis.METRIC_LABELS
-        | plugin.extra_labels
-        | plugin.kpi_labels
-        | plugin.segment_labels
-    )
+    out = {k: c.label for k, c in plugin.concepts().items()} | analysis.METRIC_LABELS | plugin.extra_labels
+    # KPI keys that are also statement concepts ("revenue" read from a release) keep the statement label.
+    return out | {k: v for k, v in (plugin.kpi_labels | plugin.segment_labels).items() if k not in out}

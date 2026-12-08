@@ -38,7 +38,7 @@ KPI_COLUMNS = [
     "note",
 ]
 # Differences smaller than these are rounding, not restatements (money is reported to $0.1M or $1M).
-TOLERANCE = {"pure": 0.0005, "usd": 1.0e6, "count": 0.5}
+TOLERANCE = {"pure": 0.0005, "usd": 1.0e6, "usd/shares": 0.005, "count": 0.5}
 
 
 def months_before(end: str, months: int) -> str:

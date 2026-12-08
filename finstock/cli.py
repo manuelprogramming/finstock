@@ -104,8 +104,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
         + validate.quarter_checks(facts, concepts)
         + validate.outlier_checks(annual)
     )
-    checks += validate.kpi_checks(load_kpis(args.ticker, args.data), facts)
-    checks += validate.segment_checks(load_segments(args.ticker, args.data), facts)
+    kpis = load_kpis(args.ticker, args.data)
+    checks += validate.kpi_checks(kpis, facts)
+    segments = load_segments(args.ticker, args.data)
+    checks += validate.segment_checks(segments, facts)
+    checks += validate.release_result_checks(kpis, facts, segments)
     if args.edgar and plugin.sec_cik:
         try:
             cf = edgar.company_facts(Fetcher(), plugin.sec_cik)
@@ -130,9 +133,22 @@ def cmd_show(args: argparse.Namespace) -> int:
     if args.metrics:
         print()
         print_table(api.get_metrics(args.ticker, freq, args.data), labels, args.last, None)
+    if args.kpis or args.results:
+        kpi_facts = api.get_kpi_facts(args.ticker, args.data)
+        wide = api.get_kpis(args.ticker, freq, args.data)
+        results = set(kpi_facts.loc[kpi_facts["source_table"].isin(plugin.result_tables), "kpi"])
+        is_result = wide.index.get_level_values(0).isin(results) if not wide.empty else []
     if args.kpis:
         print()
-        print_kpis(api.get_kpis(args.ticker, freq, args.data), api.get_kpi_facts(args.ticker, args.data), labels, args)
+        print_kpis(wide[~is_result] if len(wide) else wide, kpi_facts, labels, args)
+    if args.results:
+        print()
+        units = dict(zip(kpi_facts["kpi"], kpi_facts["unit"], strict=False))
+        if not any(is_result):
+            print("no segment results from the releases (run `finstock extract`; not every company plugin reads them)")
+        else:
+            ordered = plugin.kpi_labels | plugin.segment_labels | labels  # the plugin's KPI order first
+            _print_blocks("Results from the releases", wide[is_result], units, ordered, args.last)
     if args.segments:
         print()
         print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
@@ -188,6 +204,8 @@ def _fmt_kpi(value: float, unit: str) -> str:
         return f"{value:.1%}"
     if unit == "usd":
         return f"{value / 1e6:,.0f}"
+    if unit == "usd/shares":
+        return f"{value:.2f}"
     return f"{value:,.0f}"
 
 
@@ -236,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kpis", action="store_true", help="operating KPIs from the earnings releases")
     p.add_argument("--countries", action="store_true", help="with --kpis: restaurant counts by country too")
     p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
+    p.add_argument(
+        "--results", action="store_true", help="segment revenues, margins and currency effects from the releases"
+    )
     p.add_argument("--last", type=int, default=10, help="number of periods (0 = all)")
     p.set_defaults(func=cmd_show)
 
