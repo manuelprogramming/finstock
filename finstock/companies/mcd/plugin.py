@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -59,6 +60,26 @@ class McDonalds(CompanyPlugin):
     kpi_kinds = frozenset({"supplement"})
     kpi_labels = kpis.KPI_LABELS
     segment_labels = kpis.SEGMENT_LABELS
+
+    # XBRL members of the business segments axis -> the segment keys of the release KPIs.
+    SEGMENT_MEMBERS = (
+        ("us", r"(?:mcd:U\.?S\.?Market|mcd:UnitedStates|country:US)(?:Member)?"),
+        ("iom", r"mcd:InternationalOperatedMarkets(?:Segment)?Member"),
+        ("idl", r"mcd:InternationalDevelopmentalLicensedMarkets(?:and|And)?Corporate(?:Segment)?Member"),
+        ("ilm", r"mcd:InternationalLeadMarkets(?:Segment)?Member"),
+        ("hgm", r"mcd:HighGrowthMarkets(?:Segment)?Member"),
+        ("fm", r"mcd:FoundationalMarkets(?:and|And)?Corporate(?:Segment)?Member"),
+        ("europe", r"(?:mcd|us-gaap):Europe(?:Segment)?Member"),
+        ("apmea", r"mcd:AsiaPacificMiddleEastAfrica(?:Segment)?Member"),
+        # The Q3 2010 10-Q names Other Countries & Corporate "CorporateAndOther" (same values as occ elsewhere).
+        ("occ", r"mcd:(?:OtherCountriesAndCorporate|CorporateAndOther)(?:Segment)?Member"),
+    )
+
+    def segment_key(self, member: str) -> str | None:
+        for key, pattern in self.SEGMENT_MEMBERS:
+            if re.fullmatch(pattern, member):
+                return key
+        return None
 
     def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         if "2.02" not in pub.title:  # supplements to investor-day releases (item 7.01) have other tables

@@ -233,3 +233,22 @@ def _systemwide_crosscheck(kpis: pd.DataFrame, facts: pd.DataFrame) -> list[Chec
             )
         )
     return out
+
+
+def segment_checks(segments: pd.DataFrame, facts: pd.DataFrame) -> list[Check]:
+    """Business segments add up to the company total of each concept and period (within $1M of rounding a segment)."""
+    if segments.empty:
+        return []
+    key = ["concept", "fy", "fq", "months", "end"]
+    seg = segments.assign(months=segments["months"].fillna(0))
+    totals = facts.assign(months=facts["months"].fillna(0)).drop_duplicates(key).set_index(key)["value"]
+    out = []
+    for (concept, fy, fq, months, end), group in seg.groupby(key):
+        if len(group) < 2 or (concept, fy, fq, months, end) not in totals.index:
+            continue
+        s, t = float(group["value"].sum()), float(totals.loc[(concept, fy, fq, months, end)])
+        ok = _close(s, t, 0.0, 1e6 * len(group))
+        period = _kpi_period(pd.Series({"fy": fy, "fq": fq, "months": months or None}))
+        detail = f"{s / 1e6:,.1f} vs {t / 1e6:,.1f} million ({', '.join(sorted(group['segment']))})"
+        out.append(Check(f"segments add up ({concept.replace('_', ' ')})", period, "ok" if ok else "fail", detail))
+    return out

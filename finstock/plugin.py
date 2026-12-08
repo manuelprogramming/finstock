@@ -87,6 +87,11 @@ class CompanyPlugin:
             return wayback.documents(fetch, self.ir_site, since)
         raise ValueError(f"unknown source {source!r}")
 
+    def segment_key(self, member: str) -> str | None:
+        """Key of a business segment from its XBRL member ("abc:NorthAmericaMember" -> "northamerica"); ``None``
+        leaves the member out. Companies whose segments change name override this to keep keys stable."""
+        return member.split(":")[-1].removesuffix("Member").lower() or None
+
     def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         """Operating KPIs from one release or supplement (rows from ``parse.kpis.kpi_row``) and notes on what
         could not be read. Release formats differ per company; default: none."""

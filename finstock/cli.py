@@ -13,7 +13,7 @@ from .crawl import edgar
 from .crawl.http import Fetcher, FetchError
 from .parse import normalize
 from .registry import get_plugin
-from .store import load_facts, load_kpis
+from .store import load_facts, load_kpis, load_segments
 
 
 def _fmt_row(key: str, values: pd.Series, per_share: bool) -> list[str]:
@@ -74,7 +74,7 @@ def cmd_import(args: argparse.Namespace) -> int:
 
 def cmd_extract(args: argparse.Namespace) -> int:
     table, rep = pipeline.extract(args.ticker, args.data)
-    print(f"parsed {rep.documents} documents -> {rep.facts} facts")
+    print(f"parsed {rep.documents} documents -> {rep.facts} facts, {rep.segment_facts} business-segment facts")
     if rep.kpi_documents or rep.kpi_skipped:
         print(f"read {rep.kpi_documents} release supplements -> {rep.kpis} operating KPIs")
     for s in rep.kpi_skipped:
@@ -105,6 +105,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         + validate.outlier_checks(annual)
     )
     checks += validate.kpi_checks(load_kpis(args.ticker, args.data), facts)
+    checks += validate.segment_checks(load_segments(args.ticker, args.data), facts)
     if args.edgar and plugin.sec_cik:
         try:
             cf = edgar.company_facts(Fetcher(), plugin.sec_cik)
@@ -132,7 +133,19 @@ def cmd_show(args: argparse.Namespace) -> int:
     if args.kpis:
         print()
         print_kpis(api.get_kpis(args.ticker, freq, args.data), api.get_kpi_facts(args.ticker, args.data), labels, args)
+    if args.segments:
+        print()
+        print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
     return 0
+
+
+def print_segments(wide: pd.DataFrame, labels: dict[str, str], args: argparse.Namespace) -> None:
+    """Business-segment results in millions, one block per concept with a row per segment."""
+    if wide.empty:
+        print("no business-segment data extracted (run `finstock extract`)")
+        return
+    units = {k: "pure" if k == "operating_margin" else "usd" for k in wide.index.get_level_values(0)}
+    _print_blocks("Business segments", wide, units, labels, args.last)
 
 
 def print_kpis(wide: pd.DataFrame, facts: pd.DataFrame, labels: dict[str, str], args: argparse.Namespace) -> None:
@@ -140,24 +153,28 @@ def print_kpis(wide: pd.DataFrame, facts: pd.DataFrame, labels: dict[str, str], 
     if wide.empty:
         print("no operating KPIs extracted (run `finstock extract`; not every company plugin reads them)")
         return
-    wide = wide.iloc[:, -args.last :] if args.last else wide
+    wide = wide if args.countries else wide[~wide.index.get_level_values(1).str.contains("/", regex=False)]
     units = dict(zip(facts["kpi"], facts["unit"], strict=False))
-    header = ["Operating KPIs"] + list(wide.columns)
+    _print_blocks("Operating KPIs", wide, units, labels, args.last)
+
+
+def _print_blocks(title: str, wide: pd.DataFrame, units: dict[str, str], labels: dict[str, str], last: int) -> None:
+    """(key, segment) x period as one block per key with a row per segment, in the plugin's label order."""
+    wide = wide.iloc[:, -last:] if last else wide
+    header = [title] + list(wide.columns)
     rows: list[list[str]] = []
     rank = {key: i for i, key in enumerate(labels)}  # plugins list KPIs and segments in display order
-    kpis = sorted(dict.fromkeys(wide.index.get_level_values(0)), key=lambda k: (rank.get(k, len(rank)), k))
-    for kpi in kpis:
-        block = wide.loc[kpi]
-        block = block if args.countries else block[~block.index.str.contains("/", regex=False)]
-        block = block.dropna(how="all")
+    keys = sorted(dict.fromkeys(wide.index.get_level_values(0)), key=lambda k: (rank.get(k, len(rank)), k))
+    for key in keys:
+        block = wide.loc[key].dropna(how="all")
         if block.empty:
             continue
-        rows.append([f"[{labels.get(kpi, kpi)}]"] + [""] * len(wide.columns))
+        rows.append([f"[{labels.get(key, key)}]"] + [""] * len(wide.columns))
         # Each segment followed by its countries, the total last.
         order = sorted(block.index, key=lambda s: (rank.get(s.split("/")[0], len(rank)), s.split("/")[0], s))
         for seg in order:
             name = labels.get(seg, seg) if "/" not in seg else "  " + seg.split("/", 1)[1]
-            rows.append([name] + [_fmt_kpi(v, units.get(kpi, "")) for v in block.loc[seg]])
+            rows.append([name] + [_fmt_kpi(v, units.get(key, "")) for v in block.loc[seg]])
     widths = [max(len(r[i]) for r in rows + [header]) for i in range(len(header))]
     print("  ".join(h.ljust(widths[0]) if i == 0 else h.rjust(widths[i]) for i, h in enumerate(header)))
     for r in rows:
@@ -218,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--metrics", action="store_true")
     p.add_argument("--kpis", action="store_true", help="operating KPIs from the earnings releases")
     p.add_argument("--countries", action="store_true", help="with --kpis: restaurant counts by country too")
+    p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
     p.add_argument("--last", type=int, default=10, help="number of periods (0 = all)")
     p.set_defaults(func=cmd_show)
 

@@ -5,11 +5,15 @@
    errors in the filings and note them.
 2. ``annual`` / ``quarterly``: wide tables (concept x period). Quarterly flows that are only reported year-to-date
    (cash flow, fourth quarter) are derived as differences of consecutive year-to-date values and flagged.
+3. ``segment_facts_table`` / ``segment_wide``: the same for each business segment, from the facts tagged with
+   one member of the business segments axis.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pandas as pd
@@ -205,3 +209,62 @@ def quarterly(facts: pd.DataFrame, concepts: dict[str, Concept]) -> tuple[pd.Dat
     cols = sorted(wide.columns)
     order = _order(concepts, wide.index)
     return wide.loc[order, cols], flags.loc[order, cols]
+
+
+SEGMENT_AXIS = "StatementBusinessSegmentsAxis"  # us-gaap: and srt: both define it
+SEGMENT_COLUMNS = ["segment", *FACT_COLUMNS]
+
+
+def segment_facts_table(
+    documents: Iterable[tuple[Publication, list[RawFact]]],
+    concepts: dict[str, Concept],
+    segment_key: Callable[[str], str | None],
+    fye_month: int = 12,
+) -> pd.DataFrame:
+    """Facts per business segment: those with exactly one dimension, a member of the business segments axis.
+
+    ``segment_key`` turns a member ("mcd:USMarketMember") into the company's segment key ("us"), or ``None`` to
+    leave it out. Per segment, values are chosen exactly as in ``facts_table`` (preferred tag, latest filing); then
+    each concept and period keeps only the segments of the latest filing reporting it, so that a period never mixes
+    two segment structures (a reorganisation recasts the prior years into the new segments).
+    """
+    per_segment: dict[str, list[tuple[Publication, list[RawFact]]]] = defaultdict(list)
+    for pub, facts in documents:
+        found: dict[str, list[RawFact]] = defaultdict(list)
+        for f in facts:
+            if len(f.dimensions) != 1 or f.dimensions[0][0].split(":")[-1] != SEGMENT_AXIS:
+                continue
+            key = segment_key(f.dimensions[0][1])
+            if key:
+                found[key].append(replace(f, dimensions=()))
+        for key, seg_facts in found.items():
+            per_segment[key].append((pub, seg_facts))
+    frames = []
+    for key, docs in sorted(per_segment.items()):
+        table = facts_table(docs, concepts, fye_month)
+        if len(table):
+            frames.append(table.assign(segment=key))
+    if not frames:
+        return pd.DataFrame(columns=SEGMENT_COLUMNS)
+    out = pd.concat(frames)[SEGMENT_COLUMNS].reset_index(drop=True)
+    period = [out["concept"], out["end"], out["months"].fillna(0)]
+    latest = out.groupby(period)["filed"].transform("max")
+    return out[out["filed"] == latest].reset_index(drop=True)
+
+
+def segment_wide(segments: pd.DataFrame, concepts: dict[str, Concept], freq: str = "annual") -> pd.DataFrame:
+    """(concept, segment) x period, built per segment like ``annual`` / ``quarterly``."""
+    if freq not in ("annual", "quarterly"):
+        raise ValueError("freq must be 'annual' or 'quarterly'")
+    parts = {}
+    for key, group in segments.groupby("segment"):
+        facts = group[FACT_COLUMNS]
+        wide = annual(facts, concepts) if freq == "annual" else quarterly(facts, concepts)[0]
+        if not wide.empty:
+            parts[key] = wide
+    if not parts:
+        return pd.DataFrame()
+    out = pd.concat(parts, names=["segment", "concept"]).swaplevel().sort_index(level=0, sort_remaining=False)
+    order = {k: i for i, k in enumerate(concepts)}
+    out = out.loc[sorted(out.index, key=lambda ix: (order.get(ix[0], len(order)), ix[1]))]
+    return out[sorted(out.columns)]

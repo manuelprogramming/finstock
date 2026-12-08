@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from .parse.kpis import KPI_COLUMNS
-from .parse.normalize import FACT_COLUMNS
+from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS
 
 DATA_ENV = "FINSTOCK_DATA"
 
@@ -59,3 +59,28 @@ def load_kpis(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
     df["note"] = df["note"].fillna("")
     return df[KPI_COLUMNS]
+
+
+def segments_path(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "segments.csv"
+
+
+def save_segments(ticker: str, segments: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = segments_path(ticker, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    segments.to_csv(path, index=False)
+    return path
+
+
+def load_segments(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Facts per business segment; empty if ``extract`` has not run since segments were added."""
+    path = segments_path(ticker, root)
+    if not path.exists():
+        return pd.DataFrame(columns=SEGMENT_COLUMNS)
+    df = pd.read_csv(
+        path, dtype={"segment": "string", "start": "string", "end": "string", "note": "string", "fact_id": "string"}
+    )
+    df["segment"] = df["segment"].astype(object)
+    df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
+    df["note"] = df["note"].fillna("")
+    return df[SEGMENT_COLUMNS]

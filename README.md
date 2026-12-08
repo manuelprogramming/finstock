@@ -16,10 +16,11 @@ uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/r
 uv run finstock crawl MCD --source edgar-8k --since 2016-01-01   # earnings releases, investor updates (8-K exhibits)
 uv run finstock crawl MCD --source wayback     # IR documents (decks, annual reports) via the Wayback Machine
 uv run finstock import MCD ~/Downloads/deck.pdf --url <where it came from>   # a document downloaded by hand
-uv run finstock extract MCD                    # XBRL -> data/MCD/facts.csv, release KPIs -> kpis.csv
+uv run finstock extract MCD                    # XBRL -> facts.csv + segments.csv, release KPIs -> kpis.csv
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
+uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
 ```
 
 From Python (this is the interface emfin will use):
@@ -33,6 +34,8 @@ api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, .
 api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
 api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sales growth, restaurant counts, ...
 api.get_kpi_facts("MCD")  # every KPI value with its source document and filing date
+api.get_segments("MCD")  # (concept, segment) x year: revenue, operating income and margin, capex, assets, ...
+api.get_segment_facts("MCD")  # every segment value with its source filing
 ```
 
 ## Sources
@@ -76,14 +79,15 @@ finstock/
   parse/            pure: ixbrl.py (inline XBRL and XBRL instances), normalize.py (statements), links.py,
                     tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
-  validate.py       checks; analysis.py metrics; store.py facts.csv
+  validate.py       checks; analysis.py metrics; store.py facts.csv, segments.csv, kpis.csv
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
                     kpis.py (reader for the quarterly supplement tables)
 ```
 
 Extraction rules worth knowing:
 
-- Only company-level facts (no XBRL dimensions) feed the statements; segment data is in the filings for later use.
+- Only company-level facts (no XBRL dimensions) feed the statements; facts on the business-segments axis alone
+  go to `segments.csv` (see Business segments).
 - The same period appears in several filings. The preferred tag wins, then the most recent filing, so restated
   figures replace the originals.
 - Quarterly flows not reported directly (fourth quarter, most cash-flow quarters) are year-to-date differences.
@@ -138,6 +142,22 @@ McDonald's restated its 2017 comparable sales when it changed how it treats hype
 
 Other companies: implement `CompanyPlugin.extract_kpis` (and set `kpi_kinds`) with the helpers in
 `parse/tables.py` and `parse/kpis.py`; release layouts differ too much for one generic reader.
+
+## Business segments
+
+The 10-K and 10-Q segment notes are tagged in XBRL with the business-segments axis. `extract` keeps the facts
+whose only dimension is a segment of that axis and stores them in `segments.csv`. For MCD that is 1,322 values,
+FY2008 to today: revenues, operating income, depreciation and amortization, capital expenditures, total assets and
+goodwill (from FY2009) every year; company-operated sales and franchised revenues for FY2016-FY2018; and, from
+FY2022, company-operated restaurant expenses, franchised occupancy expenses and SG&A. `api.get_segments` adds
+operating margin per segment.
+
+The plugin maps the members to the same segment keys as the KPIs (`CompanyPlugin.segment_key`; McDonald's member
+names vary between filings, e.g. `mcd:USMarketMember` and `mcd:U.S.MarketMember`). A reorganisation recasts the
+prior years into the new segments, so each concept and period takes all its segments from the latest filing that
+reports it. Segments then never mix structures, and FY2013-FY2014 show the 2015 structure while FY2008-FY2012 keep
+Europe, APMEA and Other Countries & Corporate. `validate` checks that the segments of each period add up to the
+company total: 386 checks, all within rounding.
 
 ## Adding a company
 

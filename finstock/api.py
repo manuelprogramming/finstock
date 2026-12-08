@@ -5,6 +5,7 @@
 >>> api.get_financials("MCD", "quarterly")
 >>> api.get_metrics("MCD")
 >>> api.get_kpis("MCD")                   # comparable sales, systemwide sales, restaurant counts by segment
+>>> api.get_segments("MCD")               # revenue, operating income, capex, ... per business segment
 """
 
 from __future__ import annotations
@@ -17,9 +18,19 @@ from . import analysis
 from .parse import kpis as kpi_tables
 from .parse import normalize
 from .registry import get_plugin, tickers
-from .store import load_facts, load_kpis
+from .store import load_facts, load_kpis, load_segments
 
-__all__ = ["get_facts", "get_financials", "get_kpis", "get_kpi_facts", "get_metrics", "labels", "list_companies"]
+__all__ = [
+    "get_facts",
+    "get_financials",
+    "get_kpis",
+    "get_kpi_facts",
+    "get_metrics",
+    "get_segment_facts",
+    "get_segments",
+    "labels",
+    "list_companies",
+]
 
 
 def list_companies() -> list[dict[str, str]]:
@@ -67,6 +78,27 @@ def get_kpis(ticker: str, freq: str = "quarterly", root: str | Path | None = Non
     Segments are the company's own ("us", "iom", ...; "total" for the whole company, "iom/France" for a country).
     """
     return kpi_tables.wide(load_kpis(ticker, root), freq)
+
+
+def get_segment_facts(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Long table of every business-segment fact from the filings, with its segment key and source filing."""
+    return load_segments(ticker, root)
+
+
+def get_segments(ticker: str, freq: str = "annual", root: str | Path | None = None) -> pd.DataFrame:
+    """Business-segment results as (concept, segment) x period, plus operating_margin per segment.
+
+    Segments are the company's own keys ("us", "iom", "idl" for McDonald's since 2019); a period shows the segment
+    structure of the latest filing reporting it, so the segments of each period add up to the company total.
+    """
+    concepts = get_plugin(ticker).concepts()
+    wide = normalize.segment_wide(load_segments(ticker, root), concepts, freq)
+    if wide.empty or "revenue" not in wide.index or "operating_income" not in wide.index:
+        return wide
+    margin = wide.loc["operating_income"] / wide.loc["revenue"]
+    margin = margin.dropna(how="all")
+    margin.index = pd.MultiIndex.from_product([["operating_margin"], margin.index], names=wide.index.names)
+    return pd.concat([wide, margin])
 
 
 def labels(ticker: str) -> dict[str, str]:

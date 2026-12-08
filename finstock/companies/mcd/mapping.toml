@@ -5,6 +5,10 @@
 # us-gaap:DepreciationDepletionAndAmortization is only the SG&A line at McDonald's; total D&A is on the cash flow.
 tags = ["us-gaap:DepreciationAndAmortization"]
 
+[concepts.total_assets]
+# 10-Q filings tag the assets of each segment with McDonald's own element.
+tags = ["us-gaap:Assets", "mcd:TotalAssets"]
+
 [concepts.sga]
 # 2020-2023 filings tag only the two SG&A lines (depreciation and amortization, other), not their total.
 tags = ["us-gaap:SellingGeneralAndAdministrativeExpense"]
