@@ -56,10 +56,11 @@ def statement_checks(wide: pd.DataFrame) -> list[Check]:
             )
         pre, tax = val("pretax_income", col), val("income_tax", col)
         if pre is not None and tax is not None and ni is not None:
-            ok = _close(pre - tax, ni, 1e-3, 1e6)
-            out.append(
-                Check("pretax - tax = net income", col, "ok" if ok else "fail", f"{pre - tax:,.0f} vs {ni:,.0f}")
-            )
+            disc = val("discontinued_operations", col) or 0.0  # sold businesses (McDonald's 2007: Boston Market)
+            calc = pre - tax + disc
+            name = "pretax - tax + discontinued = net income" if disc else "pretax - tax = net income"
+            ok = _close(calc, ni, 1e-3, 1e6)
+            out.append(Check(name, col, "ok" if ok else "fail", f"{calc:,.0f} vs {ni:,.0f}"))
     return out
 
 

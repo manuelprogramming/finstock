@@ -82,7 +82,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
     old = [s for s in rep.skipped if s.endswith("not an inline XBRL document")]
     if old:
         first, last = old[0].split()[1].rstrip(":"), old[-1].split()[1].rstrip(":")
-        print(f"skipped {len(old)} filings without inline XBRL ({first} to {last})")
+        print(f"skipped {len(old)} filings without XBRL ({first} to {last}; SEC filings carry XBRL from 2009)")
     for s in rep.skipped:
         if s not in old:
             print(f"skipped {s}")

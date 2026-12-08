@@ -16,7 +16,7 @@ uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/r
 uv run finstock crawl MCD --source edgar-8k --since 2016-01-01   # earnings releases, investor updates (8-K exhibits)
 uv run finstock crawl MCD --source wayback     # IR documents (decks, annual reports) via the Wayback Machine
 uv run finstock import MCD ~/Downloads/deck.pdf --url <where it came from>   # a document downloaded by hand
-uv run finstock extract MCD                    # inline XBRL -> data/MCD/facts.csv
+uv run finstock extract MCD                    # XBRL -> data/MCD/facts.csv, release KPIs -> kpis.csv
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
@@ -27,7 +27,7 @@ From Python (this is the interface emfin will use):
 ```python
 from finstock import api
 
-api.get_financials("MCD")  # concept x fiscal year (FY2015..FY2025)
+api.get_financials("MCD")  # concept x fiscal year (FY2007..FY2025)
 api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
 api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, ...
 api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
@@ -39,7 +39,7 @@ api.get_kpi_facts("MCD")  # every KPI value with its source document and filing 
 
 | source  | what                                                              | status for MCD |
 |---------|-------------------------------------------------------------------|----------------|
-| `edgar` | 10-K / 10-Q as filed with the SEC (the documents the IR site links to), inline XBRL | working, FY2015-today |
+| `edgar` | 10-K / 10-Q as filed with the SEC (the documents the IR site links to), with their XBRL | working, FY2007-today |
 | `edgar-8k` | 8-K exhibits (EX-99): earnings releases and supplements (item 2.02), investor updates and other releases furnished under Reg FD (item 7.01) | working, 2016-today |
 | `ir`    | the company's investor-relations site: annual reports, investor releases, presentations (PDF) | **blocked**: the site refuses automated clients |
 | `wayback` | the same IR documents as archived by the Internet Archive's Wayback Machine | working, 119 documents (2015-today) |
@@ -73,7 +73,7 @@ finstock/
   pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
   plugin.py         CompanyPlugin base class + concept mapping loader
   concepts.toml     canonical concepts -> US-GAAP tags (in order of preference)
-  parse/            pure: ixbrl.py (inline XBRL), normalize.py (statements), links.py,
+  parse/            pure: ixbrl.py (inline XBRL and XBRL instances), normalize.py (statements), links.py,
                     tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
   validate.py       checks; analysis.py metrics; store.py facts.csv
@@ -94,9 +94,19 @@ Extraction rules worth knowing:
 - If a company reports only the parts of a line item, a mapping can declare `components` that add up to it
   (McDonald's SG&A 2020-2023, company-operated expenses before 2024).
 
-Current MCD result: 38 filings parsed (10-K/10-Q since mid-2017; older ones are not inline XBRL),
-FY2015-FY2025 income and cash-flow statements (complete balance sheets from FY2016), quarterly from 2016Q1 to 2026Q3. The statement checks in `validate` give 728 ok, 0 failed. The 44 warnings are
-the share-count scaling above, two $4M rounding differences, and real year-over-year swings.
+XBRL comes in two forms. Since mid-2017 the numbers are tagged inside the 10-K/10-Q document itself (inline
+XBRL). From 2009 to mid-2017 the document is plain HTML and the numbers are in a separate XBRL instance document
+(`EX-101.INS`, an `.xml` file) filed with it. The `edgar` source archives both: for each filing without inline XBRL
+it reads the filing's index page and adds the instance. `extract` then reads the instance in place of the HTML
+document. Both forms give the same facts, so mapping, checks and metrics are the same for every year.
+
+Current MCD result: 70 filings parsed (the FY2009 10-K to today; filings before 2009 have no XBRL),
+FY2007-FY2025 income and cash-flow statements (complete balance sheets from FY2008), quarterly from 2008Q1 to
+2026Q3. The statement checks in `validate` give 1,303 ok, 0 failed, and the SEC cross-check agrees for every year
+from FY2007. The 56 warnings are the share-count scaling above (10), two $4M rounding differences, and real
+year-over-year swings (44), such as the 2007 Latin America impairment and the debt-funded buybacks of 2015.
+McDonald's 2007 net income includes $60M from discontinued operations (Boston Market), which the
+net-income check takes into account.
 
 ## Operating KPIs
 
@@ -120,7 +130,7 @@ Q1 2020), not by position. Every report repeats last year's figures as its compa
 from two reports: the later one wins, and if it differs the value is noted as restated.
 
 For MCD: 5,435 values from 67 supplements (2009 to today; older reports use layouts the reader does not handle).
-`validate` adds 864 checks: segments add up to totals, franchised plus company-operated restaurants add up to all
+`validate` adds 912 checks: segments add up to totals, franchised plus company-operated restaurants add up to all
 restaurants, franchise types add up, and systemwide sales growth matches franchised sales (release) plus
 company-operated sales (10-K/10-Q) within a point. All pass. The 19 warnings are restatements, all real:
 McDonald's restated its 2017 comparable sales when it changed how it treats hyperinflationary markets (2018), its
@@ -143,7 +153,7 @@ Only the source (`ir` or a filings.xbrl.org adapter) and an IFRS concept mapping
 ## Development
 
 ```bash
-uv run pytest              # offline: synthetic inline XBRL built in tests/conftest.py
+uv run pytest              # offline: synthetic XBRL and release documents built in the tests
 uv run ruff check . && uv run ruff format --check .
 ```
 

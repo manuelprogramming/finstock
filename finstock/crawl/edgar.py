@@ -1,6 +1,8 @@
 """SEC EDGAR: the official, free archive of the filings US companies also link from their IR sites.
 
-* ``filings`` lists 10-K / 10-Q (or other forms) from the submissions API.
+* ``filings`` lists 10-K / 10-Q (or other forms) from the submissions API. Filings from before inline XBRL
+  (mid-2009 to mid-2017 for large filers) carry their numbers in a separate XBRL instance document; ``filings``
+  lists that too, found on the filing's index page.
 * ``eight_k_exhibits`` lists the exhibits of current reports (8-K): earnings releases and their supplements
   (item 2.02), and material furnished under Regulation FD (item 7.01) such as investor-day releases and slides.
 * ``company_facts`` loads SEC's own XBRL extraction, used only to cross-check our numbers.
@@ -58,6 +60,32 @@ def parse_submissions(data: dict, cik: int, forms: Iterable[str], since: str = "
     return refs
 
 
+def parse_xbrl_only(data: dict, forms: Iterable[str], since: str = "") -> list[dict]:
+    """Filings of the given forms with an XBRL instance but no inline XBRL, from one submissions page (pure)."""
+    wanted = set(forms)
+    columns = data.get("filings", {}).get("recent", data)
+    keys = list(columns)
+    out = []
+    for row in zip(*(columns[k] for k in keys), strict=True):
+        f = dict(zip(keys, row, strict=True))
+        if f["form"] not in wanted or (since and (f.get("reportDate") or f["filingDate"]) < since):
+            continue
+        if f.get("isXBRL") and not f.get("isInlineXBRL"):
+            out.append(f)
+    return out
+
+
+def parse_instance_link(content: bytes, base_url: str) -> str | None:
+    """URL of the XBRL instance document (EX-101.INS) on a filing's ``-index.htm`` page (pure)."""
+    doc = html.fromstring(content)
+    for tr in doc.xpath('//table[@class="tableFile"]//tr[td]'):
+        cells = [" ".join(td.text_content().split()) for td in tr.xpath("td")]
+        hrefs = tr.xpath(".//a/@href")
+        if len(cells) >= 4 and cells[3].upper() == "EX-101.INS" and hrefs:
+            return urljoin(base_url, hrefs[0])
+    return None
+
+
 def _submission_pages(fetch: Fetcher, cik: int, since: str = "") -> Iterator[dict]:
     """The submissions API: the recent page, then older pages that reach back to ``since``."""
     data = json.loads(fetch.get(SUBMISSIONS_URL.format(cik=cik)).content)
@@ -69,9 +97,29 @@ def _submission_pages(fetch: Fetcher, cik: int, since: str = "") -> Iterator[dic
 
 
 def filings(fetch: Fetcher, cik: int, forms: Iterable[str] = ("10-K", "10-Q"), since: str = "") -> list[PublicationRef]:
+    """The filings' main documents, plus the XBRL instance of each filing without inline XBRL.
+
+    Finding an instance costs one request for the filing's index page (about 30 for a company filing since 2009).
+    """
     forms = tuple(forms)
-    refs = [r for data in _submission_pages(fetch, cik, since) for r in parse_submissions(data, cik, forms, since)]
-    return sorted(set(refs), key=lambda r: (r.period_end or "", r.published or ""))
+    pages = list(_submission_pages(fetch, cik, since))
+    refs = [r for data in pages for r in parse_submissions(data, cik, forms, since)]
+    for f in (f for data in pages for f in parse_xbrl_only(data, forms, since)):
+        accession = f["accessionNumber"]
+        url = FILING_INDEX_URL.format(cik=cik, accession=accession.replace("-", ""), accession_dashed=accession)
+        instance = parse_instance_link(fetch.get(url).content, url)
+        if instance:
+            refs.append(
+                PublicationRef(
+                    url=instance,
+                    kind=f["form"],
+                    source="edgar",
+                    period_end=f.get("reportDate") or None,
+                    published=f["filingDate"],
+                    title=f"{f['form']} for period ending {f.get('reportDate')} (XBRL instance)",
+                )
+            )
+    return sorted(set(refs), key=lambda r: (r.period_end or "", r.published or "", r.url))
 
 
 @dataclass(frozen=True)

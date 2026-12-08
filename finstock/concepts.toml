@@ -41,6 +41,14 @@ label = "Income tax expense"
 statement = "income"
 tags = ["us-gaap:IncomeTaxExpenseBenefit"]
 
+[concepts.discontinued_operations]
+label = "Income from discontinued operations"
+statement = "income"
+tags = [
+    "us-gaap:IncomeLossFromDiscontinuedOperationsNetOfTax",
+    "us-gaap:IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
+]
+
 [concepts.net_income]
 label = "Net income"
 statement = "income"

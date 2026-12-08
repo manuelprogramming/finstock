@@ -15,7 +15,7 @@ from .crawl.http import AccessDenied, Fetcher, FetchError
 from .crawl.irsite import classify
 from .crawl.irsite import period_end as period_from_name
 from .models import Publication, PublicationRef
-from .parse.ixbrl import IxbrlError, parse_ixbrl
+from .parse.ixbrl import IxbrlError, parse_xbrl
 from .parse.kpis import kpi_table
 from .parse.normalize import facts_table
 from .registry import get_plugin
@@ -139,16 +139,29 @@ class ExtractReport:
     kpi_skipped: list[str] = field(default_factory=list)
 
 
+def _folder(url: str) -> str:
+    return url.rsplit("/", 1)[0]
+
+
+def _is_instance_url(url: str) -> bool:
+    return url.lower().endswith(".xml")
+
+
 def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, ExtractReport]:
     plugin = get_plugin(ticker)
     archive = Archive(data_dir(root), plugin.ticker)
     concepts = plugin.concepts()
     docs, report = [], ExtractReport()
-    for pub in archive.publications(XBRL_KINDS):
+    pubs = archive.publications(XBRL_KINDS)
+    # Filings from 2009 to mid-2017 are plain HTML; their numbers are in a separate XBRL instance (.xml) filed
+    # with them, in the same folder of the EDGAR archive.
+    with_instance = {_folder(p.url) for p in pubs if _is_instance_url(p.url)}
+    for pub in pubs:
+        if not _is_instance_url(pub.url) and _folder(pub.url) in with_instance:
+            continue
         try:
-            facts = parse_ixbrl(archive.read(pub))
+            facts = parse_xbrl(archive.read(pub))
         except IxbrlError as exc:
-            # Filings before mid-2017 are plain HTML with a separate XBRL instance; not supported yet.
             report.skipped.append(f"{pub.kind} {pub.period_end}: {exc}")
             continue
         docs.append((pub, facts))

@@ -1,8 +1,10 @@
-"""Numeric facts from inline XBRL (iXBRL) documents such as SEC 10-K / 10-Q filings.
+"""Numeric facts from XBRL: inline XBRL (iXBRL) documents such as SEC 10-K / 10-Q filings since 2017, and the
+separate XBRL instance documents filed before that (2009-2017).
 
-Only ``ix:nonFraction`` facts are read. Each fact is resolved against its context (period, dimensions) and unit,
-and its displayed text is converted with the ``format``, ``scale`` and ``sign`` attributes as the iXBRL 1.1
-specification defines them.
+In inline XBRL only ``ix:nonFraction`` facts are read, and their displayed text is converted with the ``format``,
+``scale`` and ``sign`` attributes as the iXBRL 1.1 specification defines them. In an instance document every
+element with a ``unitRef`` is a numeric fact whose text is already the value. Either way each fact is resolved
+against its context (period, dimensions) and unit, so both give the same ``RawFact`` records.
 """
 
 from __future__ import annotations
@@ -146,6 +148,66 @@ def parse_ixbrl(content: bytes) -> list[RawFact]:
             )
         )
     return facts
+
+
+# Namespace -> the prefix our concept mappings use, whatever prefix the filing chose.
+_STANDARD_PREFIXES = (("fasb.org/us-gaap", "us-gaap"), ("xbrl.sec.gov/dei", "dei"), ("fasb.org/srt", "srt"))
+
+
+def _qualified_name(el: etree._Element) -> str:
+    qname = etree.QName(el)
+    for fragment, prefix in _STANDARD_PREFIXES:
+        if fragment in (qname.namespace or ""):
+            return f"{prefix}:{qname.localname}"
+    return f"{el.prefix}:{qname.localname}" if el.prefix else qname.localname
+
+
+def is_instance(content: bytes) -> bool:
+    """Whether a document is an XBRL instance (root element ``xbrl``) rather than inline XBRL (root ``html``)."""
+    root = re.search(rb"<(?![?!])(?:[\w.-]+:)?([\w.-]+)", content[:20000])  # first element after <?xml?> and comments
+    return root is not None and root.group(1).lower() == b"xbrl"
+
+
+def parse_instance(content: bytes) -> list[RawFact]:
+    """All numeric facts of an XBRL instance document."""
+    parser = etree.XMLParser(huge_tree=True, recover=True, resolve_entities=False, no_network=True)
+    root = etree.fromstring(content, parser=parser)
+    if root is None or etree.QName(root).localname != "xbrl":
+        raise IxbrlError("not an XBRL instance document")
+    contexts, units = _contexts(root), _units(root)
+    if not contexts:
+        raise IxbrlError("no XBRL contexts found in the instance document")
+    facts = []
+    for el in root:
+        if not isinstance(el.tag, str) or el.get("unitRef") is None or el.get(_XSI_NIL) == "true":
+            continue
+        ctx = contexts.get(el.get("contextRef", ""))
+        if ctx is None:
+            raise IxbrlError(f"fact {el.tag} refers to unknown context {el.get('contextRef')}")
+        text = (el.text or "").strip()
+        try:
+            value = float(text)
+        except ValueError as exc:
+            raise IxbrlError(f"cannot read value {text!r} of {_qualified_name(el)}") from exc
+        start, end, dims = ctx
+        facts.append(
+            RawFact(
+                name=_qualified_name(el),
+                value=value,
+                unit=units.get(el.get("unitRef", ""), el.get("unitRef", "")),
+                start=start,
+                end=end,
+                decimals=el.get("decimals"),
+                dimensions=dims,
+                fact_id=el.get("id"),
+            )
+        )
+    return facts
+
+
+def parse_xbrl(content: bytes) -> list[RawFact]:
+    """Numeric facts of an inline XBRL document or an XBRL instance document."""
+    return parse_instance(content) if is_instance(content) else parse_ixbrl(content)
 
 
 def document_info(content: bytes) -> dict[str, str]:
