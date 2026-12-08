@@ -226,7 +226,11 @@ and FCF. `validate` adds the market checks: Tiingo
 against an imported Stooq file, year by year (Stooq adjusts its closes; the check finds whether for splits only or
 also for dividends); Tiingo dividends against the dividends declared per share in each 10-K; gaps in the price
 series and daily moves over 25%; and plausible ranges for every rate series. For MCD the dividends agree to the
-cent in every year from FY2007 to FY2025; the one gap is the market closure after 11 September 2001.
+cent in every year from FY2007 to FY2025; the one gap is the market closure after 11 September 2001. Against a
+Stooq file, 2001 to today agree year by year (99.2-100% of days within 0.5%; Stooq adjusts for splits and
+dividends). 2000 does not: Tiingo has a $0.46875 dividend on 13 September 2000 that McDonald's did not pay (its 2000
+dividend was the $0.215 annual one in November), so Tiingo's adjusted closes before that day are 1.7% low. Traded
+closes, and so the valuation, are unaffected; only total returns measured from before that date are.
 
 ## Adding a company
 
