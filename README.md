@@ -22,6 +22,10 @@ uv run finstock show MCD --metrics             # annual statements + metrics (ad
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
 uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
 uv run finstock show MCD --quarterly --results # release tables: revenues, margins, currency effects by segment
+export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
+uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
+uv run finstock prices-import MCD ~/Downloads/mcd_us_d.csv   # Stooq CSV downloaded by hand, to cross-check prices
+uv run finstock show MCD --valuation           # market cap, P/E, EV/EBITDA, FCF and dividend yields (add --quarterly)
 ```
 
 From Python (this is the interface emfin will use):
@@ -37,6 +41,9 @@ api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sa
 api.get_kpi_facts("MCD")  # every KPI value with its source document and filing date
 api.get_segments("MCD")  # (concept, segment) x year: revenue, operating income and margin, capex, assets, ...
 api.get_segment_facts("MCD")  # every segment value with its source filing
+api.get_valuation("MCD")  # price, market cap, EV, P/E, EV/EBITDA, yields vs the 10-year Treasury, EUR figures
+api.get_prices("MCD")  # daily close, adjusted close, dividends, splits (Tiingo)
+api.get_rates()  # daily treasury_3m/2y/10y/30y, euro_aaa_10y, eur_usd
 ```
 
 ## Sources
@@ -187,6 +194,39 @@ prior years into the new segments, so each concept and period takes all its segm
 reports it. Segments then never mix structures, and FY2013-FY2014 show the 2015 structure while FY2008-FY2012 keep
 Europe, APMEA and Other Countries & Corporate. `validate` checks that the segments of each period add up to the
 company total: 386 checks, all within rounding.
+
+## Market data and valuation
+
+Prices and rates are not in the company's publications, so they come from outside providers, kept apart from the
+reported data (`prices.csv` per ticker, `_market/rates.csv` shared). `finstock market MCD` downloads:
+
+| data | provider | access |
+|---|---|---|
+| daily prices: close, close adjusted for splits and dividends, dividends, splits | Tiingo | free API key in `TIINGO_API_KEY` |
+| US Treasury par yields: 3-month, 2-, 10- and 30-year | US Treasury (home.treasury.gov) | no key; completed years cached |
+| EUR/USD reference rate, euro area AAA 10-year yield | ECB data portal | no key |
+
+The Tiingo key goes in the request's Authorization header, never in a URL. Tiingo's free terms allow personal use
+only: `data/` is git-ignored, so prices never reach the repository. Stooq is a second price source for checking,
+but its robots.txt allows no automated clients, so finstock does not download from it. Download the CSV in a
+browser (stooq.com, symbol `mcd.us`, "Download data in csv file") and add it with `finstock prices-import`. The ECB's
+certificate chains to a root that Python's bundled CA file lacks; the fetcher verifies against the operating
+system's trust store (`truststore`) instead.
+
+`show --valuation` / `api.get_valuation` pair each period end with the last close on or before it:
+
+- shares outstanding from the cover of that period's 10-K/10-Q (dated a few weeks after the period end), market
+  capitalisation, and enterprise value (market cap + net debt);
+- P/E on diluted EPS, EV/EBITDA, FCF yield, dividend yield (dividends with ex-dates in the trailing year);
+- earnings yield against the 10-year Treasury yield, one-year total shareholder return (adjusted closes);
+- price and market cap in euros at the ECB rate.
+
+Quarterly columns use trailing-twelve-month net income (diluted EPS is not reported for fourth quarters), EBITDA
+and FCF. `validate` adds the market checks: Tiingo
+against an imported Stooq file, year by year (Stooq adjusts its closes; the check finds whether for splits only or
+also for dividends); Tiingo dividends against the dividends declared per share in each 10-K; gaps in the price
+series and daily moves over 25%; and plausible ranges for every rate series. For MCD the dividends agree to the
+cent in every year from FY2007 to FY2025; the one gap is the market closure after 11 September 2001.
 
 ## Adding a company
 

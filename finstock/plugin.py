@@ -53,6 +53,7 @@ class CompanyPlugin:
     ir_site: IrSite | None = None
     mapping_file: Path | None = None
     edgar_forms: tuple[str, ...] = ("10-K", "10-Q")
+    market_symbol: str = ""  # symbol at the price provider (Tiingo); the ticker when empty
     edgar_8k_items: tuple[str, ...] = edgar.DEFAULT_8K_ITEMS  # 8-K items whose exhibits ``edgar-8k`` archives
     extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
     kpi_kinds: frozenset[str] = frozenset()  # publication kinds that extract_kpis reads (e.g. {"supplement"})

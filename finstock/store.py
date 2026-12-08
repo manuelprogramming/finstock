@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from .parse.kpis import KPI_COLUMNS
+from .parse.market import PRICE_COLUMNS, RATE_COLUMNS
 from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS
 
 DATA_ENV = "FINSTOCK_DATA"
@@ -84,3 +85,45 @@ def load_segments(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
     df["note"] = df["note"].fillna("")
     return df[SEGMENT_COLUMNS]
+
+
+def prices_path(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "prices.csv"
+
+
+def market_dir(root: str | Path | None = None) -> Path:
+    """Data shared by all companies (interest and exchange rates); ``raw/`` keeps downloaded files."""
+    return data_dir(root) / "_market"
+
+
+def rates_path(root: str | Path | None = None) -> Path:
+    return market_dir(root) / "rates.csv"
+
+
+def save_prices(ticker: str, prices: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = prices_path(ticker, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prices.to_csv(path, index=False)
+    return path
+
+
+def load_prices(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Daily prices from every source; empty if ``finstock market`` has not run."""
+    path = prices_path(ticker, root)
+    if not path.exists():
+        return pd.DataFrame(columns=PRICE_COLUMNS)
+    return pd.read_csv(path, dtype={"date": str, "source": str})[PRICE_COLUMNS]
+
+
+def save_rates(rates: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = rates_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rates.to_csv(path, index=False)
+    return path
+
+
+def load_rates(root: str | Path | None = None) -> pd.DataFrame:
+    path = rates_path(root)
+    if not path.exists():
+        return pd.DataFrame(columns=RATE_COLUMNS)
+    return pd.read_csv(path, dtype={"date": str, "series": str, "source": str})[RATE_COLUMNS]

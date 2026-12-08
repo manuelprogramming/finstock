@@ -10,16 +10,28 @@ from pathlib import Path
 
 import pandas as pd
 
+from .crawl import market as market_source
 from .crawl.archive import Archive
 from .crawl.http import AccessDenied, Fetcher, FetchError
 from .crawl.irsite import classify
 from .crawl.irsite import period_end as period_from_name
 from .models import Publication, PublicationRef
+from .parse import market
 from .parse.ixbrl import IxbrlError, parse_xbrl
 from .parse.kpis import kpi_table
 from .parse.normalize import facts_table, segment_facts_table
 from .registry import get_plugin
-from .store import data_dir, save_facts, save_kpis, save_segments
+from .store import (
+    data_dir,
+    load_prices,
+    load_rates,
+    market_dir,
+    save_facts,
+    save_kpis,
+    save_prices,
+    save_rates,
+    save_segments,
+)
 
 log = logging.getLogger("finstock.pipeline")
 
@@ -184,3 +196,58 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
         report.kpis = len(kpis)
         save_kpis(plugin.ticker, kpis, root)
     return table, report
+
+
+@dataclass
+class MarketReport:
+    prices: int = 0  # Tiingo days now stored
+    first: str = ""
+    last: str = ""
+    rates: dict[str, int] = field(default_factory=dict)  # series -> observations stored
+    errors: list[str] = field(default_factory=list)
+
+
+def update_market(
+    ticker: str, since: str = "2000-01-01", root: str | Path | None = None, fetcher: Fetcher | None = None
+) -> MarketReport:
+    """Download daily prices (Tiingo) for ``ticker`` and the shared rates (Treasury, ECB) since ``since``.
+
+    Prices are re-downloaded in one request each time (dividend adjustments change the whole adjusted series);
+    completed Treasury years are cached. A missing Tiingo key or a failing provider is reported, not fatal.
+    """
+    plugin = get_plugin(ticker)
+    fetch = fetcher or Fetcher(min_interval=1.0)
+    report = MarketReport()
+    try:
+        new = market_source.tiingo_prices(fetch, plugin.market_symbol or plugin.ticker, since)
+        old = load_prices(plugin.ticker, root)
+        prices = market.merge(old[old["source"] != "tiingo"], new, ["source", "date"])
+        save_prices(plugin.ticker, prices, root)
+        report.prices, report.first, report.last = len(new), new["date"].min(), new["date"].max()
+    except (FetchError, market.MarketDataError) as exc:
+        report.errors.append(f"tiingo: {exc}")
+    frames = []
+    for name, get in (
+        ("treasury", lambda: market_source.treasury(fetch, int(since[:4]), market_dir(root) / "raw")),
+        ("ecb", lambda: market_source.ecb(fetch, since)),
+    ):
+        try:
+            frames.append(get())
+        except (FetchError, market.MarketDataError) as exc:
+            report.errors.append(f"{name}: {exc}")
+    if frames:
+        rates = market.merge(load_rates(root), pd.concat(frames, ignore_index=True), ["series", "date"])
+        save_rates(rates, root)
+        report.rates = rates.groupby("series").size().to_dict()
+    return report
+
+
+def import_prices(ticker: str, path: str | Path, source: str = "stooq", root: str | Path | None = None) -> int:
+    """Add a price file downloaded by hand (Stooq: stooq.com/q/d/?s=mcd.us, "Download data in csv file")."""
+    if source != "stooq":
+        raise ValueError(f"unknown price file source {source!r} (supported: stooq)")
+    plugin = get_plugin(ticker)
+    new = market.parse_stooq(Path(path).read_bytes())
+    prices = market.merge(load_prices(plugin.ticker, root), new, ["source", "date"])
+    save_prices(plugin.ticker, prices, root)
+    return len(new)

@@ -13,7 +13,7 @@ from .crawl import edgar
 from .crawl.http import Fetcher, FetchError
 from .parse import normalize
 from .registry import get_plugin
-from .store import load_facts, load_kpis, load_segments
+from .store import load_facts, load_kpis, load_prices, load_rates, load_segments
 
 
 def _fmt_row(key: str, values: pd.Series, per_share: bool) -> list[str]:
@@ -72,6 +72,24 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_market(args: argparse.Namespace) -> int:
+    rep = pipeline.update_market(args.ticker, args.since, args.data)
+    if rep.prices:
+        print(f"[tiingo] {rep.prices:,} daily prices, {rep.first} to {rep.last}")
+    for series, n in sorted(rep.rates.items()):
+        print(f"[rates] {series}: {n:,} days")
+    for err in rep.errors:
+        print(f"error: {err}", file=sys.stderr)
+    return 1 if rep.errors else 0
+
+
+def cmd_prices_import(args: argparse.Namespace) -> int:
+    for path in args.files:
+        n = pipeline.import_prices(args.ticker, path, args.source, args.data)
+        print(f"imported {n:,} {args.source} prices from {path}")
+    return 0
+
+
 def cmd_extract(args: argparse.Namespace) -> int:
     table, rep = pipeline.extract(args.ticker, args.data)
     print(f"parsed {rep.documents} documents -> {rep.facts} facts, {rep.segment_facts} business-segment facts")
@@ -109,6 +127,9 @@ def cmd_validate(args: argparse.Namespace) -> int:
     segments = load_segments(args.ticker, args.data)
     checks += validate.segment_checks(segments, facts)
     checks += validate.release_result_checks(kpis, facts, segments)
+    checks += validate.market_checks(
+        load_prices(args.ticker, args.data), load_rates(args.data), facts, plugin.fiscal_year_end_month
+    )
     if args.edgar and plugin.sec_cik:
         try:
             cf = edgar.company_facts(Fetcher(), plugin.sec_cik)
@@ -149,6 +170,13 @@ def cmd_show(args: argparse.Namespace) -> int:
         else:
             ordered = plugin.kpi_labels | plugin.segment_labels | labels  # the plugin's KPI order first
             _print_blocks("Results from the releases", wide[is_result], units, ordered, args.last)
+    if args.valuation:
+        print()
+        valuation = api.get_valuation(args.ticker, freq, args.data)
+        if valuation.empty:
+            print("no valuation: run `finstock market` first (needs TIINGO_API_KEY)")
+        else:
+            print_table(valuation, labels, args.last, None)
     if args.segments:
         print()
         print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
@@ -238,6 +266,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--title")
     p.set_defaults(func=cmd_import)
 
+    p = sub.add_parser("market", help="download daily prices (Tiingo) and rates (US Treasury, ECB)")
+    p.add_argument("ticker")
+    p.add_argument("--since", default="2000-01-01", help="ISO date of the first day to download")
+    p.set_defaults(func=cmd_market)
+
+    p = sub.add_parser("prices-import", help="add a price file downloaded by hand (Stooq CSV)")
+    p.add_argument("ticker")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--source", default="stooq", choices=["stooq"])
+    p.set_defaults(func=cmd_prices_import)
+
     p = sub.add_parser("extract", help="parse archived filings into facts.csv")
     p.add_argument("ticker")
     p.set_defaults(func=cmd_extract)
@@ -254,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kpis", action="store_true", help="operating KPIs from the earnings releases")
     p.add_argument("--countries", action="store_true", help="with --kpis: restaurant counts by country too")
     p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
+    p.add_argument("--valuation", action="store_true", help="price, market cap, P/E, EV/EBITDA, yields")
     p.add_argument(
         "--results", action="store_true", help="segment revenues, margins and currency effects from the releases"
     )

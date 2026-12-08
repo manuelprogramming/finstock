@@ -83,6 +83,14 @@ statement = "per_share"
 tags = ["us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding"]
 additive = false
 
+# Shares outstanding as stated on the cover of each 10-K/10-Q, as of a date a few weeks after the period end (the
+# date is kept; valuation pairs each period with the count from its own filing).
+[concepts.shares_outstanding]
+label = "Shares outstanding (cover)"
+statement = "cover"
+tags = ["dei:EntityCommonStockSharesOutstanding"]
+additive = false
+
 # --- Balance sheet (instants; never derived) ----------------------------------------------------------------------
 [concepts.cash]
 label = "Cash and equivalents"

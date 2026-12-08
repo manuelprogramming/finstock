@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -16,6 +17,18 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 log = logging.getLogger("finstock.http")
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """Verify certificates against the operating system's trust store when ``truststore`` is installed: Python's
+    own CA file can lag behind (e.g. it lacks the Sectigo root the ECB's data API chains to). Verification is
+    never turned off."""
+    try:
+        import truststore
+    except ImportError:  # pragma: no cover
+        return ssl.create_default_context()
+    return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
 
 USER_AGENT_ENV = "FINSTOCK_USER_AGENT"
 # SEC asks automated clients to identify themselves with a contact address
@@ -55,6 +68,7 @@ class Fetcher:
         self.respect_robots = respect_robots
         self._last: dict[str, float] = {}
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        self._ssl = _ssl_context()
 
     def _allowed(self, url: str) -> bool:
         if not self.respect_robots:
@@ -84,15 +98,15 @@ class Fetcher:
                 time.sleep(delay)
         self._last[host] = time.monotonic()
 
-    def _raw(self, url: str) -> Response:
+    def _raw(self, url: str, headers: dict[str, str] | None = None) -> Response:
         host = urlsplit(url).netloc
         req = urllib.request.Request(  # noqa: S310 - only http(s) URLs from crawlers
-            url, headers={"User-Agent": self.user_agent, "Accept-Encoding": "identity"}
+            url, headers={"User-Agent": self.user_agent, "Accept-Encoding": "identity", **(headers or {})}
         )
         for attempt in range(self.retries + 1):
             self._wait(host)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl) as resp:  # noqa: S310
                     return Response(url, resp.status, resp.read(), resp.headers.get("Content-Type", ""))
             except urllib.error.HTTPError as exc:
                 if exc.code == 403:
@@ -110,9 +124,11 @@ class Fetcher:
                 raise FetchError(f"{url}: {exc}") from exc
         raise FetchError(f"{url}: giving up")  # pragma: no cover
 
-    def get(self, url: str) -> Response:
+    def get(self, url: str, headers: dict[str, str] | None = None) -> Response:
+        """GET ``url``. ``headers`` are sent with this request only (e.g. an API key in ``Authorization``, which
+        keeps it out of URLs and logs)."""
         if urlsplit(url).scheme not in ("http", "https"):
             raise FetchError(f"refusing non-HTTP URL {url}")
         if not self._allowed(url):
             raise AccessDenied(f"robots.txt disallows {url}")
-        return self._raw(url)
+        return self._raw(url, headers)

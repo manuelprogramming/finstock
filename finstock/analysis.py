@@ -42,6 +42,10 @@ PERCENT = {
 RATIOS = {"net_debt_to_ebitda", "interest_coverage", "fcf_per_share"}
 
 
+RATIOS |= {"price", "pe", "ev_ebitda", "eur_usd", "price_eur"}  # valuation (parse/market.py)
+PERCENT |= {"fcf_yield", "dividend_yield", "earnings_yield", "treasury_10y", "earnings_yield_spread", "total_return_1y"}
+
+
 def is_percent(key: str) -> bool:
     return key in PERCENT or key.endswith("_pct")
 

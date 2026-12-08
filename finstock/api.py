@@ -6,6 +6,7 @@
 >>> api.get_metrics("MCD")
 >>> api.get_kpis("MCD")                   # comparable sales, systemwide sales, restaurant counts by segment
 >>> api.get_segments("MCD")               # revenue, operating income, capex, ... per business segment
+>>> api.get_valuation("MCD")              # price, market cap, P/E, EV/EBITDA, yields (needs `finstock market`)
 """
 
 from __future__ import annotations
@@ -16,9 +17,9 @@ import pandas as pd
 
 from . import analysis
 from .parse import kpis as kpi_tables
-from .parse import normalize
+from .parse import market, normalize
 from .registry import get_plugin, tickers
-from .store import load_facts, load_kpis, load_segments
+from .store import load_facts, load_kpis, load_prices, load_rates, load_segments
 
 __all__ = [
     "get_facts",
@@ -26,8 +27,11 @@ __all__ = [
     "get_kpis",
     "get_kpi_facts",
     "get_metrics",
+    "get_prices",
+    "get_rates",
     "get_segment_facts",
     "get_segments",
+    "get_valuation",
     "labels",
     "list_companies",
 ]
@@ -101,9 +105,46 @@ def get_segments(ticker: str, freq: str = "annual", root: str | Path | None = No
     return pd.concat([wide, margin])
 
 
+def get_prices(ticker: str, source: str = "tiingo", root: str | Path | None = None) -> pd.DataFrame:
+    """Daily prices: date index; close as traded, adj_close (splits and dividends), dividend, split, volume."""
+    prices = load_prices(ticker, root)
+    return prices[prices["source"] == source].drop(columns="source").set_index("date")
+
+
+def get_rates(root: str | Path | None = None) -> pd.DataFrame:
+    """Daily rates, date x series: treasury_3m/2y/10y/30y, euro_aaa_10y (fractions), eur_usd (USD per EUR)."""
+    rates = load_rates(root)
+    if rates.empty:
+        return pd.DataFrame()
+    return rates.pivot_table(index="date", columns="series", values="value", aggfunc="last").sort_index()
+
+
+def get_valuation(ticker: str, freq: str = "annual", root: str | Path | None = None) -> pd.DataFrame:
+    """Valuation per period end: price, shares outstanding (filing cover), market cap, EV, P/E, EV/EBITDA, FCF and
+    dividend yields, earnings yield against the 10-year Treasury, 1-year total return, and euro figures. Quarterly
+    ratios use trailing-twelve-month flows. Empty until ``finstock market`` has downloaded prices."""
+    plugin = get_plugin(ticker)
+    facts = load_facts(ticker, root)
+    shares = facts.loc[facts["concept"] == "shares_outstanding", ["end", "value"]]
+    return market.valuation(
+        get_financials(ticker, freq, root),
+        get_metrics(ticker, freq, root),
+        load_prices(ticker, root),
+        load_rates(root),
+        shares,
+        freq,
+        plugin.fiscal_year_end_month,
+    )
+
+
 def labels(ticker: str) -> dict[str, str]:
     """Human-readable labels for concept, metric, KPI and KPI segment keys."""
     plugin = get_plugin(ticker)
-    out = {k: c.label for k, c in plugin.concepts().items()} | analysis.METRIC_LABELS | plugin.extra_labels
+    out = (
+        {k: c.label for k, c in plugin.concepts().items()}
+        | analysis.METRIC_LABELS
+        | plugin.extra_labels
+        | market.VALUATION_LABELS
+    )
     # KPI keys that are also statement concepts ("revenue" read from a release) keep the statement label.
     return out | {k: v for k, v in (plugin.kpi_labels | plugin.segment_labels).items() if k not in out}
