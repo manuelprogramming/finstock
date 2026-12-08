@@ -7,8 +7,10 @@ from pathlib import Path
 import pandas as pd
 
 from ...crawl.irsite import IrSite, LinkRule
+from ...models import Publication
 from ...plugin import CompanyPlugin
 from ...registry import register
+from . import kpis
 
 IR_BASE = "https://corporate.mcdonalds.com/corpmcd/investors"
 
@@ -51,6 +53,17 @@ class McDonalds(CompanyPlugin):
         ),
         max_depth=2,
     )
+
+    # Comparable sales, systemwide sales, franchised sales and restaurant counts from the quarterly supplement
+    # (8-K item 2.02, exhibit 99.2); see kpis.py.
+    kpi_kinds = frozenset({"supplement"})
+    kpi_labels = kpis.KPI_LABELS
+    segment_labels = kpis.SEGMENT_LABELS
+
+    def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+        if "2.02" not in pub.title:  # supplements to investor-day releases (item 7.01) have other tables
+            return [], []
+        return kpis.extract(pub, content, self.fiscal_year_end_month)
 
     extra_labels = {
         "franchised_margin": "Franchised margin",

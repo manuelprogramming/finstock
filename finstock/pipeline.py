@@ -16,9 +16,10 @@ from .crawl.irsite import classify
 from .crawl.irsite import period_end as period_from_name
 from .models import Publication, PublicationRef
 from .parse.ixbrl import IxbrlError, parse_ixbrl
+from .parse.kpis import kpi_table
 from .parse.normalize import facts_table
 from .registry import get_plugin
-from .store import data_dir, save_facts
+from .store import data_dir, save_facts, save_kpis
 
 log = logging.getLogger("finstock.pipeline")
 
@@ -133,6 +134,9 @@ class ExtractReport:
     documents: int = 0
     facts: int = 0
     skipped: list[str] = field(default_factory=list)
+    kpi_documents: int = 0
+    kpis: int = 0
+    kpi_skipped: list[str] = field(default_factory=list)
 
 
 def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, ExtractReport]:
@@ -152,4 +156,14 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
     table = facts_table(docs, concepts, plugin.fiscal_year_end_month)
     report.facts = len(table)
     save_facts(plugin.ticker, table, root)
+    if plugin.kpi_kinds:
+        rows = []
+        for pub in archive.publications(set(plugin.kpi_kinds)):
+            found, skipped = plugin.extract_kpis(pub, archive.read(pub))
+            rows += found
+            report.kpi_skipped += skipped
+            report.kpi_documents += bool(found)
+        kpis = kpi_table(rows)
+        report.kpis = len(kpis)
+        save_kpis(plugin.ticker, kpis, root)
     return table, report

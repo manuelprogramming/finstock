@@ -9,7 +9,7 @@ from pathlib import Path
 from .crawl import edgar, wayback
 from .crawl.http import Fetcher
 from .crawl.irsite import IrSite, walk
-from .models import PublicationRef
+from .models import Publication, PublicationRef
 
 DEFAULT_MAPPING = Path(__file__).with_name("concepts.toml")
 
@@ -55,6 +55,9 @@ class CompanyPlugin:
     edgar_forms: tuple[str, ...] = ("10-K", "10-Q")
     edgar_8k_items: tuple[str, ...] = edgar.DEFAULT_8K_ITEMS  # 8-K items whose exhibits ``edgar-8k`` archives
     extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
+    kpi_kinds: frozenset[str] = frozenset()  # publication kinds that extract_kpis reads (e.g. {"supplement"})
+    kpi_labels: dict[str, str] = {}  # labels for KPI keys
+    segment_labels: dict[str, str] = {}  # labels for KPI segment keys
 
     def concepts(self) -> dict[str, Concept]:
         files = [DEFAULT_MAPPING] + ([self.mapping_file] if self.mapping_file else [])
@@ -83,6 +86,11 @@ class CompanyPlugin:
                 raise ValueError(f"{self.ticker} has no IR site configuration")
             return wayback.documents(fetch, self.ir_site, since)
         raise ValueError(f"unknown source {source!r}")
+
+    def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+        """Operating KPIs from one release or supplement (rows from ``parse.kpis.kpi_row``) and notes on what
+        could not be read. Release formats differ per company; default: none."""
+        return [], []
 
     def extra_metrics(self, wide):  # noqa: ANN001 - pandas DataFrame, kept import-free here
         """Company-specific derived rows (e.g. restaurant margins); default: none."""

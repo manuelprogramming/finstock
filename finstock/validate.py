@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from .parse.ixbrl import duration_months
+from .parse.kpis import year_before
 from .parse.normalize import fiscal_period
 from .plugin import Concept
 
@@ -129,4 +130,105 @@ def edgar_crosscheck(
                 out.append(Check(name, col, "warn", f"{ours:,.0f} vs SEC {ref:,.2f} (filing tagged millions unscaled)"))
             else:
                 out.append(Check(name, col, "fail", f"{ours:,.2f} vs SEC {ref:,.2f}"))
+    return out
+
+
+FRANCHISE_TYPES = [
+    "restaurants_conventional_franchised",
+    "restaurants_developmental_licensed",
+    "restaurants_foreign_affiliated",
+]
+
+
+def _kpi_period(row: pd.Series) -> str:
+    months = row["months"]
+    if pd.isna(months):
+        return f"{int(row['fy'])}Q{int(row['fq'])}"
+    if months == 12:
+        return f"FY{int(row['fy'])}"
+    return f"{int(row['fy'])}Q{int(row['fq'])}" + ("" if months == 3 else f" {int(months)}M")
+
+
+def _sum_check(name: str, parts: pd.DataFrame, total: pd.Series, abs_tol: float, rel: float = 0.0) -> Check | None:
+    if len(parts) < 2:
+        return None
+    s, t = float(parts["value"].sum()), float(total["value"])
+    ok = _close(s, t, rel, abs_tol)
+    return Check(name, _kpi_period(total), "ok" if ok else "fail", f"{s:,.0f} vs {t:,.0f} ({total['url']})")
+
+
+def kpi_checks(kpis: pd.DataFrame, facts: pd.DataFrame | None = None) -> list[Check]:
+    """Checks on release KPIs: parts add up to totals within each report, restatements between reports, and
+    systemwide sales growth against franchised sales plus company-operated sales from the filed statements."""
+    if kpis.empty:
+        return []
+    out: list[Check] = []
+    seg_level = ~kpis["segment"].str.contains("/", regex=False)
+    keys = ["url", "end", "months"]
+    k = kpis.assign(months=kpis["months"].fillna(0))
+
+    # Segments add up to the total (restaurants, franchised sales), within one report.
+    for kpi, tol, rel in (("restaurants", 0.5, 0.0), ("franchised_sales", 2e6, 2e-3)):
+        rows = k[(k["kpi"] == kpi) & seg_level]
+        for _, group in rows.groupby(keys):
+            total = group[group["segment"] == "total"]
+            parts = group[group["segment"] != "total"]
+            name = f"segments add up ({kpi.replace('_', ' ')})"
+            if len(total) == 1 and (c := _sum_check(name, parts, total.iloc[0], tol, rel)):
+                out.append(c)
+
+    # Ownership types add up: franchised + company-operated = all restaurants; the franchised types = franchised.
+    by_type = k[k["kpi"].str.startswith("restaurants")]
+    for (_, _, _, seg), group in by_type.groupby([*keys, "segment"]):
+        vals = dict(zip(group["kpi"], group.itertuples(), strict=False))
+        if {"restaurants", "restaurants_franchised", "restaurants_company_operated"} <= set(vals):
+            parts = group[group["kpi"].isin(["restaurants_franchised", "restaurants_company_operated"])]
+            total = group[group["kpi"] == "restaurants"].iloc[0]
+            if c := _sum_check(f"franchised + company-operated = restaurants ({seg})", parts, total, 0.5):
+                out.append(c)
+        if "restaurants_franchised" in vals:
+            parts = group[group["kpi"].isin(FRANCHISE_TYPES)]
+            total = group[group["kpi"] == "restaurants_franchised"].iloc[0]
+            if c := _sum_check(f"franchise types = franchised restaurants ({seg})", parts, total, 0.5):
+                out.append(c)
+    owners = k[k["kpi"].str.startswith("franchised_sales_") & (k["kpi"] != "franchised_sales_franchised")]
+    for (url, end, months), parts in owners.groupby(keys):
+        total = k[(k["kpi"] == "franchised_sales") & (k["segment"] == "total") & (k["url"] == url)]
+        total = total[(total["end"] == end) & (total["months"] == months)]
+        if len(total) == 1:
+            c = _sum_check("ownership types add up (franchised sales)", parts, total.iloc[0], 2e6, 2e-3)
+            out += [c] if c else []
+
+    # A later report changed a figure (restatement, new definition, divested markets).
+    for _, row in kpis[kpis["note"].str.startswith("restated")].iterrows():
+        out.append(Check(f"restated ({row['kpi']}, {row['segment']})", _kpi_period(row), "warn", row["note"]))
+
+    if facts is not None and not facts.empty:
+        out += _systemwide_crosscheck(kpis, facts)
+    return out
+
+
+def _systemwide_crosscheck(kpis: pd.DataFrame, facts: pd.DataFrame) -> list[Check]:
+    """Systemwide sales = franchised sales (release) + company-operated sales (filed statements). The release
+    states its growth in whole percent, so the computed growth must be within 1 point."""
+    out: list[Check] = []
+    co = facts[facts["concept"] == "company_operated_sales"]
+    company = {(r.end, r.months): r.value for r in co.itertuples() if not pd.isna(r.months)}
+    total = kpis[kpis["segment"] == "total"]
+    franchised = {(r.end, r.months): r.value for r in total[total["kpi"] == "franchised_sales"].itertuples()}
+    growth = total[total["kpi"] == "systemwide_sales_growth"]
+    for _, row in growth.iterrows():
+        now, before = (row["end"], row["months"]), (year_before(row["end"]), row["months"])
+        if not all(key in d for key in (now, before) for d in (company, franchised)):
+            continue
+        calc = (franchised[now] + company[now]) / (franchised[before] + company[before]) - 1
+        ok = abs(calc - row["value"]) <= 0.01
+        out.append(
+            Check(
+                "systemwide sales growth = franchised + company-operated sales",
+                _kpi_period(row),
+                "ok" if ok else "warn",
+                f"{calc:.1%} computed vs {row['value']:.0%} reported",
+            )
+        )
     return out

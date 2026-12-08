@@ -19,6 +19,7 @@ uv run finstock import MCD ~/Downloads/deck.pdf --url <where it came from>   # a
 uv run finstock extract MCD                    # inline XBRL -> data/MCD/facts.csv
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
+uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
 ```
 
 From Python (this is the interface emfin will use):
@@ -30,6 +31,8 @@ api.get_financials("MCD")  # concept x fiscal year (FY2015..FY2025)
 api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
 api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, ...
 api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
+api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sales growth, restaurant counts, ...
+api.get_kpi_facts("MCD")  # every KPI value with its source document and filing date
 ```
 
 ## Sources
@@ -59,7 +62,7 @@ The `edgar-8k` source covers what the IR site would add for every SEC filer. For
 exhibits: every quarterly investor release with its supplemental information, and the releases from each investor
 event (2017 growth plan, 2020 "Accelerating the Arches", 2023 and 2026 investor updates) with their headline targets.
 McDonald's does not file its investor-day slide decks; those exist only on the IR site. Each run requests one filing
-index per 8-K (about 120 for MCD since 2016). Extracting the release KPIs is the next milestone.
+index per 8-K (about 120 for MCD since 2016).
 
 ## How it works
 
@@ -70,10 +73,12 @@ finstock/
   pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
   plugin.py         CompanyPlugin base class + concept mapping loader
   concepts.toml     canonical concepts -> US-GAAP tags (in order of preference)
-  parse/            pure: ixbrl.py (inline XBRL), normalize.py (statements), links.py
+  parse/            pure: ixbrl.py (inline XBRL), normalize.py (statements), links.py,
+                    tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
   validate.py       checks; analysis.py metrics; store.py facts.csv
-  companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags)
+  companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
+                    kpis.py (reader for the quarterly supplement tables)
 ```
 
 Extraction rules worth knowing:
@@ -90,8 +95,39 @@ Extraction rules worth knowing:
   (McDonald's SG&A 2020-2023, company-operated expenses before 2024).
 
 Current MCD result: 38 filings parsed (10-K/10-Q since mid-2017; older ones are not inline XBRL),
-FY2015-FY2025 income and cash-flow statements (complete balance sheets from FY2016), quarterly from 2016Q1 to 2026Q3. `validate` gives 728 checks ok, 0 failed. The 44 warnings are
+FY2015-FY2025 income and cash-flow statements (complete balance sheets from FY2016), quarterly from 2016Q1 to 2026Q3. The statement checks in `validate` give 728 ok, 0 failed. The 44 warnings are
 the share-count scaling above, two $4M rounding differences, and real year-over-year swings.
+
+## Operating KPIs
+
+The statements say little about how the restaurants are doing. The figures McDonald's leads with are in the
+supplemental information attached to each quarterly earnings release (8-K item 2.02, exhibit 99.2), as HTML
+tables. `extract` reads them into `kpis.csv` next to `facts.csv`:
+
+| KPI | by | periods |
+|---|---|---|
+| comparable sales growth (and guest counts where given) | segment | quarter, year-to-date |
+| systemwide sales growth, reported and in constant currency | segment | quarter, year-to-date |
+| franchised sales ($) | segment, ownership type | quarter, year-to-date |
+| restaurants | segment, country, ownership type | quarter end |
+
+Each value keeps its document and filing date. Growth rates are fractions, sales in dollars. Segments keep their
+own keys across McDonald's reorganisations (`us`, `iom`, `idl` since 2019; `ilm`, `hgm`, `fm` from mid-2015;
+`europe`, `apmea`, `occ` before), so old and new segments never mix; `total` is the whole company and
+`iom/France` a country. A table is recognised by the heading above it ("COMPARABLE SALES"), and its columns by its
+header ("Quarters Ended | Nine Months Ended", one-month columns until 2015 and in 2020, a heading per column in
+Q1 2020), not by position. Every report repeats last year's figures as its comparison column, so most values come
+from two reports: the later one wins, and if it differs the value is noted as restated.
+
+For MCD: 5,435 values from 67 supplements (2009 to today; older reports use layouts the reader does not handle).
+`validate` adds 864 checks: segments add up to totals, franchised plus company-operated restaurants add up to all
+restaurants, franchise types add up, and systemwide sales growth matches franchised sales (release) plus
+company-operated sales (10-K/10-Q) within a point. All pass. The 19 warnings are restatements, all real:
+McDonald's restated its 2017 comparable sales when it changed how it treats hyperinflationary markets (2018), its
+2021 restaurant counts, and some 2010 country counts.
+
+Other companies: implement `CompanyPlugin.extract_kpis` (and set `kpi_kinds`) with the helpers in
+`parse/tables.py` and `parse/kpis.py`; release layouts differ too much for one generic reader.
 
 ## Adding a company
 

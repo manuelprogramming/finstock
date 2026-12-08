@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .parse.kpis import KPI_COLUMNS
 from .parse.normalize import FACT_COLUMNS
 
 DATA_ENV = "FINSTOCK_DATA"
@@ -35,3 +36,26 @@ def load_facts(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
     df["note"] = df["note"].fillna("")
     return df[FACT_COLUMNS]
+
+
+def kpis_path(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "kpis.csv"
+
+
+def save_kpis(ticker: str, kpis: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = kpis_path(ticker, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    kpis.to_csv(path, index=False)
+    return path
+
+
+def load_kpis(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Operating KPIs; empty if the company's plugin reads none or ``extract`` has not run since they were added."""
+    path = kpis_path(ticker, root)
+    if not path.exists():
+        return pd.DataFrame(columns=KPI_COLUMNS)
+    df = pd.read_csv(path, dtype={"segment": "string", "start": "string", "end": "string", "note": "string"})
+    df["segment"] = df["segment"].astype(object)
+    df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
+    df["note"] = df["note"].fillna("")
+    return df[KPI_COLUMNS]

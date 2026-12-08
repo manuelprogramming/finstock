@@ -1,0 +1,134 @@
+"""Operating KPIs from earnings releases and supplements: the record format and its tables (pure).
+
+Company plugins read their own release tables (formats differ per company) and return rows built with ``kpi_row``.
+Each value has a KPI key ("comparable_sales"), a segment ("us", "iom", "total", or "iom/France" for a country in
+a segment), a period and the document it came from. Percentages are stored as fractions (0.057 for 5.7%), money in
+currency units, counts as numbers.
+
+The same value appears in several documents: this year's release repeats last year's figure as its comparison
+column. ``kpi_table`` keeps the most recently filed value, so restated figures win, and notes when a later document
+changed a value.
+"""
+
+from __future__ import annotations
+
+from calendar import monthrange
+from collections.abc import Iterable
+from datetime import date, timedelta
+
+import pandas as pd
+
+from ..models import Publication
+from .normalize import fiscal_period
+
+KPI_COLUMNS = [
+    "kpi",
+    "segment",
+    "fy",
+    "fq",
+    "months",
+    "start",
+    "end",
+    "value",
+    "unit",
+    "source_table",
+    "form",
+    "filed",
+    "url",
+    "note",
+]
+# Differences smaller than these are rounding, not restatements (money is reported to $0.1M or $1M).
+TOLERANCE = {"pure": 0.0005, "usd": 1.0e6, "count": 0.5}
+
+
+def months_before(end: str, months: int) -> str:
+    """Start date of the ``months``-long period ending on ``end`` (both inclusive)."""
+    d = date.fromisoformat(end) + timedelta(days=1)
+    m = d.month - months
+    y = d.year + (m - 1) // 12
+    m = (m - 1) % 12 + 1
+    return date(y, m, min(d.day, monthrange(y, m)[1])).isoformat()
+
+
+def year_before(day: str) -> str:
+    d = date.fromisoformat(day)
+    return date(d.year - 1, d.month, min(d.day, monthrange(d.year - 1, d.month)[1])).isoformat()
+
+
+def kpi_row(
+    pub: Publication,
+    kpi: str,
+    segment: str,
+    value: float | None,
+    unit: str,
+    end: str,
+    months: int | None,
+    source_table: str,
+    fye_month: int = 12,
+    note: str = "",
+) -> dict | None:
+    """One KPI value; ``months`` is None for a point-in-time value (restaurant count)."""
+    if value is None:
+        return None
+    fy, fq = fiscal_period(end, fye_month)
+    return {
+        "kpi": kpi,
+        "segment": segment,
+        "fy": fy,
+        "fq": fq,
+        "months": months,
+        "start": months_before(end, months) if months else None,
+        "end": end,
+        "value": value,
+        "unit": unit,
+        "source_table": source_table,
+        "form": pub.kind,
+        "filed": pub.published or "",
+        "url": pub.url,
+        "note": note,
+    }
+
+
+def kpi_table(rows: Iterable[dict | None]) -> pd.DataFrame:
+    """One row per (kpi, segment, period): the most recently filed value, noting restatements."""
+    rows = [r for r in rows if r is not None]
+    if not rows:
+        return pd.DataFrame(columns=KPI_COLUMNS)
+    df = pd.DataFrame(rows, columns=KPI_COLUMNS)
+    df["_start"] = df["start"].fillna("")
+    # Latest filing first; within one filing the current-period column before a comparison column.
+    df["_comparison"] = df["note"].str.startswith("comparison")
+    df = df.sort_values(
+        ["kpi", "segment", "_start", "end", "filed", "_comparison"], ascending=[True, True, True, True, False, True]
+    )
+    keep = []
+    for _, group in df.groupby(["kpi", "segment", "_start", "end"], sort=False):
+        best = group.iloc[0].copy()
+        tol = TOLERANCE.get(best["unit"], 0)
+        older = group[(group["filed"] < best["filed"]) & ((group["value"] - best["value"]).abs() > tol)]
+        if len(older):
+            first = older.iloc[-1]
+            best["note"] = f"restated: was {first['value']:g} in the report filed {first['filed']}"
+        keep.append(best)
+    out = pd.DataFrame(keep)
+    out = out.sort_values(["kpi", "segment", "_start", "end"])
+    return out[KPI_COLUMNS].reset_index(drop=True)
+
+
+def wide(kpis: pd.DataFrame, freq: str = "quarterly") -> pd.DataFrame:
+    """(kpi, segment) x period: quarters ("2025Q3") or fiscal years ("FY2025")."""
+    if kpis.empty:
+        return pd.DataFrame()
+    point = kpis["months"].isna()
+    if freq == "quarterly":
+        sel = kpis[point | (kpis["months"] == 3)]
+        cols = sel["fy"].astype(int).astype(str) + "Q" + sel["fq"].astype(int).astype(str)
+    elif freq == "annual":
+        sel = kpis[(point & (kpis["fq"] == 4)) | (kpis["months"] == 12)]
+        cols = "FY" + sel["fy"].astype(int).astype(str)
+    else:
+        raise ValueError("freq must be 'annual' or 'quarterly'")
+    out = sel.assign(period=cols).pivot_table(
+        index=["kpi", "segment"], columns="period", values="value", aggfunc="first"
+    )
+    return out[sorted(out.columns)]
