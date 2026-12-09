@@ -70,7 +70,7 @@ class Fetch:
         self.calls.append(url)
         if url.startswith(wayback.CDX_URL):
             return Response(url, 200, json.dumps(CDX).encode(), "application/json")
-        return Response(url, 200, b"%PDF-1.7 " + url.encode(), "application/pdf")
+        return Response(url, 200, b"%PDF-1.7 " + url.encode() + b"\n%%EOF\n", "application/pdf")
 
 
 def test_wayback_crawl_downloads_snapshots_under_original_urls(tmp_path):
@@ -133,3 +133,35 @@ def test_period_end_from_name(name, expected):
 def test_only_investor_fact_sheets_are_presentations():
     assert irsite.classify(site(), "x/McD_IU_FactSheet_Nov_2020.pdf", "McD_IU_FactSheet_Nov_2020.pdf")
     assert irsite.classify(site(), "x/Food Safety Fact Sheet.pdf", "Overall Food Safety Fact Sheet.pdf") is None
+
+
+class TruncatingFetch(Fetch):
+    """The first capture of the annual report is cut off; an older capture of it is whole."""
+
+    def get(self, url):
+        self.calls.append(url)
+        if url.startswith(wayback.CDX_URL) and "Annual" in url and "collapse" not in url:
+            rows = [
+                ["timestamp", "original", "length"],
+                ["20240101000000", ANNUAL, "900"],
+                ["20250716000000", ANNUAL, "500"],
+            ]
+            return Response(url, 200, json.dumps(rows).encode(), "application/json")
+        if url.startswith(wayback.CDX_URL):
+            return Response(url, 200, json.dumps(CDX).encode(), "application/json")
+        whole = "20240101000000" in url or "Annual" not in url
+        return Response(url, 200, b"%PDF-1.7 " + url.encode() + (b"\n%%EOF\n" if whole else b""), "application/pdf")
+
+
+ANNUAL = f"https://{PDF}McD%20-%202024%20Annual%20Report%20to%20Shareholders.pdf"
+
+
+def test_cut_off_capture_is_replaced_by_a_whole_one(tmp_path):
+    fetch = TruncatingFetch()
+    report = pipeline.crawl("MCD", source="wayback", root=tmp_path, fetch=fetch)
+    assert report.errors == []
+    archive = Archive(tmp_path, "MCD")
+    pub = next(p for p in archive.publications() if p.kind == "annual_report")
+    assert b"20240101000000" in archive.read(pub) and archive.complete(pub.url)
+    # A second crawl finds everything whole and downloads nothing.
+    assert pipeline.crawl("MCD", source="wayback", root=tmp_path, fetch=TruncatingFetch()).downloaded == []

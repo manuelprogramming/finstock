@@ -13,6 +13,7 @@ import re
 
 from ...models import Publication
 from ...parse.guidance import guidance_row, paragraphs, parse_range, section, sentences
+from ...parse.tables import tables
 
 HEADING = r"(?:\d{4}\s+)?outlook(?:\s+for\s+\d{4})?"
 STOP = r"restaurant information|systemwide restaurants|long-term|cautionary|forward-looking"
@@ -33,6 +34,14 @@ ITEMS: tuple[tuple[str, str, str, str | None], ...] = (
     ),
     ("interest_expense_growth", "pure", r"interest expense .*(?:increase|decrease|flat)", r"interest expense.*$"),
     ("net_restaurant_additions", "count", r"net additions of", r"net additions of.*$"),
+    # from 2026: "approximately 2,100 net restaurant additions in 2026, targeting 50,000 global units by ... 2028"
+    (
+        "net_restaurant_additions",
+        "count",
+        r"[\d,]+ net restaurant additions",
+        r"[^,;]*?[\d,]+ net restaurant additions[^,;]*",
+    ),
+    ("restaurants", "count", r"targeting [\d,]+ global units", r"targeting [\d,]+ global units[^.;]*"),
     ("restaurant_openings", "count", r"expects to open", r"expects to open.*$"),
     (
         "unit_growth_contribution",
@@ -41,6 +50,7 @@ ITEMS: tuple[tuple[str, str, str, str | None], ...] = (
         r"\b(?:to add|contribute)\b.*$",
     ),
 )
+CLAUSE_YEAR_ITEMS = {"restaurants"}
 _SKIP = re.compile(
     r"\bfor the (?:second half|first half|first|second|third|fourth) quarter|\bfor the (?:first|second) half"
     r"|^excluding|adjusted operating",
@@ -61,7 +71,7 @@ def _section_year(paras: list[str], report_end: str) -> int:
 
 def _sentence_year(sentence: str, default: int) -> int:
     m = re.search(
-        r"(?:full[- ]year|for|in|to)\s+(20\d\d)\b|\b(20\d\d)\s+(?:capital|selling|operating|systemwide)",
+        r"(?:full[- ]year|for|in|to|end of)\s+(20\d\d)\b|\b(20\d\d)\s+(?:capital|selling|operating|systemwide)",
         sentence,
         re.IGNORECASE,
     )
@@ -94,7 +104,79 @@ def extract(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
             m = re.search(part, sentence, re.IGNORECASE) if part else None
             rng = parse_range(m.group(0) if m else sentence, unit)
             if rng is not None:
-                fy = _sentence_year(sentence, default)
+                # A unit target names its own year in a sentence about another ("2,100 net restaurant additions in
+                # 2026, targeting 50,000 global units by the end of 2028"); elsewhere the sentence's first year
+                # is the target year (later ones are reasons: "due in part to certain items in 2010").
+                fy = _sentence_year(m.group(0), 0) if m and item in CLAUSE_YEAR_ITEMS else 0
+                fy = fy or _sentence_year(sentence, default)
                 rows.append(guidance_row(pub, item, fy, rng, unit, sentence))
     notes = [] if rows else [f"{pub.url}: Outlook section without readable guidance"]
     return rows, notes
+
+
+# Investor updates (2023, 2026): a table of financial targets, row label -> item and unit. Rows without a figure
+# ("Continued expansion") or with a relative one ("Sequential increases of about $300-$500 million") are left out.
+TARGET_ROWS: tuple[tuple[str, str, str], ...] = (
+    (r"net restaurant unit expansion|sales from unit expansion", "unit_growth_contribution", "pure"),
+    (r"net new restaurant unit growth", "net_unit_growth", "pure"),
+    (r"operating margin", "operating_margin", "pure"),
+    (r"g&a % of systemwide sales|(?:s?g&a|general).*systemwide", "sga_pct_systemwide", "pure"),
+    (r"free cash flow conversion", "fcf_conversion", "pure"),
+    (r"capital expenditures", "capex", "usd"),
+)
+_BY_YEAR = re.compile(r"(.+?)\b(?:in|by|through)\s+(20\d\d)\b", re.IGNORECASE)
+_UNITS = re.compile(r"([\d,]{5,})\s+(?:global\s+)?(?:units|restaurants)\s+by\s+(20\d\d)", re.IGNORECASE)
+LONG_TERM_YEARS = 3  # "average, annual long-term targets beyond 2024": read as the three years after
+
+
+def _column_years(header: str, report_year: int) -> list[list[int]]:
+    """Target years per value column: "Preliminary 2024 guidance" -> [2024]; "long-term ... beyond 2024" ->
+    [2025, 2026, 2027]; no header -> [] (each figure names its own year)."""
+    out = []
+    for cell in header.split(" | "):
+        years = [int(y) for y in re.findall(r"\b(20\d\d)\b", cell)] or [report_year + 1]
+        if re.search(r"beyond|long-term", cell, re.IGNORECASE):
+            out.append(list(range(years[-1] + 1, years[-1] + 1 + LONG_TERM_YEARS)))
+        else:
+            out.append([years[0]])
+    return out
+
+
+def targets(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+    """Guidance rows from an investor update's financial targets table."""
+    report_year = int((pub.period_end or pub.published or "0000")[:4])
+    rows: list[dict] = []
+    for table in tables(content):
+        if not re.search(r"target|guidance", table.text, re.IGNORECASE):
+            continue
+        header_row = next((r for r in table.rows if re.search(r"guidance|targets", r.text, re.IGNORECASE)), None)
+        # The header has no cell over the row labels: its columns line up with the value cells from the right.
+        columns = _column_years(header_row.text, report_year) if header_row and " | " in header_row.text else []
+        for row in table.rows:
+            cells = row.text.split(" | ")
+            label, values = cells[0], cells[1:]
+            for n, text in enumerate(values):
+                col = n - len(values) + len(columns)
+                default = columns[col] if 0 <= col < len(columns) else []
+                m = _UNITS.search(text)
+                if m:  # "targeting 50,000 global units by 2027"
+                    count = float(m.group(1).replace(",", ""))
+                    rows.append(
+                        guidance_row(
+                            pub, "restaurants", int(m.group(2)), (count, count, "target"), "count", f"{label}: {text}"
+                        )
+                    )
+                for pattern, item, unit in TARGET_ROWS:
+                    if not re.search(pattern, label, re.IGNORECASE):
+                        continue
+                    if item == "capex" and re.search(r"increase|cumulative", text, re.IGNORECASE):
+                        break
+                    parts = [(m.group(1), [int(m.group(2))]) for m in _BY_YEAR.finditer(text)]
+                    if not parts or re.search(r"\bannually\b", text, re.IGNORECASE):  # "4% to 5% annually, ..."
+                        parts = [(text, default)]
+                    for part, years in parts:
+                        rng = parse_range(part, unit)
+                        for fy in years if rng else []:
+                            rows.append(guidance_row(pub, item, fy, rng, unit, f"{label}: {text}"))
+                    break
+    return rows, [] if rows else [f"{pub.url}: no financial targets table"]

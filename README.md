@@ -23,6 +23,7 @@ uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sa
 uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
 uv run finstock show MCD --quarterly --results # release tables: revenues, margins, currency effects by segment
 uv run finstock show MCD --guidance            # outlook (capex, tax rate, margin, ...) against reported results
+uv run finstock search MCD "loyalty" --kind transcript   # text of every archived document (filings, decks, letters)
 export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
 uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
 uv run finstock prices-import MCD ~/Downloads/mcd_us_d.csv   # Stooq CSV downloaded by hand, to cross-check prices
@@ -72,6 +73,11 @@ anything missing or needed right away, download it in a browser and run `finstoc
 address>`. The kind and period are guessed from the file name (override with `--kind`, `--period-end`); with
 `--url`, later `wayback` runs skip the document. Without `--url`, the document is keyed by its content hash.
 
+Some captures are cut off: the Wayback Machine stored only the first 1 or 5 MB of eight MCD PDFs (annual reports
+2013-2025, one deck). A PDF without its end-of-file marker counts as incomplete: `wayback` tries the URL's other
+captures, newest first, and keeps the first whole one; the next run re-checks any it could not replace. All eight
+had a whole capture. Imported files are never replaced.
+
 The `edgar-8k` source covers what the IR site would add for every SEC filer. For MCD (2016 onwards) it finds 116
 exhibits: every quarterly investor release with its supplemental information, and the releases from each investor
 event (2017 growth plan, 2020 "Accelerating the Arches", 2023 and 2026 investor updates) with their headline targets.
@@ -83,14 +89,17 @@ index per 8-K (about 120 for MCD since 2016).
 ```
 finstock/
   api.py            public read-only interface (no network)
-  cli.py            finstock crawl | import | extract | validate | show | list
+  cli.py            finstock crawl | import | market | prices-import | extract | validate | show | search | list
   pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
   plugin.py         CompanyPlugin base class + concept mapping loader
   concepts.toml     canonical concepts -> US-GAAP tags (in order of preference)
   parse/            pure: ixbrl.py (inline XBRL and XBRL instances), normalize.py (statements), links.py,
-                    tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables)
+                    tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables),
+                    guidance.py (outlook ranges vs results), market.py (prices, rates, valuation),
+                    text.py (document text and search)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
-  validate.py       checks; analysis.py metrics; store.py facts.csv, segments.csv, kpis.csv
+  validate.py       checks; analysis.py metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv,
+                    documents.csv + text/
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
                     kpis.py (reader for the quarterly supplement tables)
 ```
@@ -140,6 +149,7 @@ tables. `extract` reads them into `kpis.csv` next to `facts.csv`:
 | franchised sales ($) | segment, ownership type | quarter, year-to-date |
 | restaurants | segment, country, ownership type | quarter end |
 | restaurants opened and closed (from the 10-K text) | company | year (2001 to today) |
+| comparable sales, systemwide sales growth (monthly releases, 2007-2015) | segment | month |
 
 Each value keeps its document and filing date. Growth rates are fractions, sales in dollars. Segments keep their
 own keys across McDonald's reorganisations (`us`, `iom`, `idl` since 2019; `ilm`, `hgm`, `fm` from mid-2015;
@@ -154,7 +164,15 @@ For MCD: 5,435 values from 67 supplements (2009 to today; older reports use layo
 restaurants, franchise types add up, and systemwide sales growth matches franchised sales (release) plus
 company-operated sales (10-K/10-Q) within a point. All pass. The 19 warnings are restatements, all real:
 McDonald's restated its 2017 comparable sales when it changed how it treats hyperinflationary markets (2018), its
-2021 restaurant counts, and some 2010 country counts. Restaurants opened less closed match the change in the
+2021 restaurant counts, and some 2010 country counts.
+
+Until mid-2015 McDonald's also reported sales every month, in an investor release (8-K item 7.01, filed as
+`exhibit` or `press_release`): comparable sales by segment, and from 2010 systemwide sales growth as reported and in
+constant currencies. `extract` keeps the month's own figures (`months` = 1); last year's appear in the release a
+year earlier, and the year-to-date ones repeat the supplements. The quarter's last month has no release of its
+own: it is the first column of the supplement's comparable sales table, which is read too. That gives every month
+from January 2007 to June 2015 except the quarter-end months of 2007-2008 (their supplements predate the reader):
+94 months of comparable sales, 52 of systemwide sales growth. Restaurants opened less closed match the change in the
 restaurant count in 14 of the 16 years with counts. The two warnings are FY2025 (off by one restaurant) and FY2020: the
 10-K says 977 restaurants opened and 643 closed (+334), while its own year-end counts go from 38,695 to 39,198
 (+503). The 2021 10-K repeats both figures unchanged and no filing explains the 169.
@@ -213,8 +231,11 @@ The year comes from the sentence ("full year 2025"), else from the section ("202
 Statements about part of a year ("tax rate for the fourth quarter") and adjusted figures ("Excluding restructuring
 charges, ...") are left out.
 
-For MCD that is 437 statements from 62 supplements, 2009 Q4 to today (earlier Outlook pages run into the balance
-sheet and are skipped; 2015 Q1, Q3 and 2016 Q4 have no figures). Items and the results they are compared with:
+For MCD that is 466 statements from 62 supplements, 2009 Q4 to today (earlier Outlook pages run into the balance
+sheet and are skipped; 2015 Q1, Q3 and 2016 Q4 have no figures). The investor updates add 20 long-term targets from
+their "Financial Targets" tables: 2023 (preliminary 2024 guidance, and "average, annual long-term targets beyond
+2024", read as 2025-2027) and 2026 ("by 2030"). Rows without a figure ("Continued expansion") or with a relative one
+("Sequential increases of about $300-$500 million") are left out. Items and the results they are compared with:
 
 | Item | Reported value |
 |---|---|
@@ -222,21 +243,41 @@ sheet and are skipped; 2015 Q1, Q3 and 2016 Q4 have no figures). Items and the r
 | SG&A growth in constant currencies (2010-2021) | the release KPI `sga_growth_cc` (FY2011 from the Q4 text: "increased 3% (flat in constant currencies) for the year") |
 | SG&A as % of systemwide sales (2021-) | SG&A / (franchised sales + company-operated sales) |
 | interest expense growth | interest expense over the prior year |
-| net restaurant additions (2010-2018) | change in total restaurants |
+| net restaurant additions (2010-2018, 2023-) | change in total restaurants |
+| net unit growth (targets 2024-2027) | change in total restaurants, as a % |
+| restaurants at year end ("targeting 50,000 global units") | total restaurants |
 | restaurant openings | the 10-K: "In 2014, the Company opened 1,298 traditional restaurants and 18 satellite restaurants (...), and closed ..." (traditional plus satellite, as in the outlook) |
 | net unit growth contribution to systemwide sales growth | systemwide sales growth (cc) less comparable sales: an approximation, from growth reported in whole percents, so it counts as met within a point |
 
 `show --guidance` and `api.get_guidance_vs_actual` list the first and latest guidance per item and year, how often it
-changed and whether the result fell within the latest range. Over the 113 item-years reported so far, 68 results
-were within the latest guidance and 56 within the first. The tax rate (13 of 16), operating margin (5 of 5), SG&A
+changed and whether the result fell within the latest range. Over the 122 item-years reported so far, 75 results
+were within the latest guidance and 60 within the first. The tax rate (13 of 16), operating margin (5 of 5), SG&A
 as % of sales (5 of 5) and restaurant openings (10 of 13) land in range; unit growth does too (15 of 16), but with
 its wide tolerance that says little. Capex rarely does (1 of 16): it is guided as a point ("approximately $2.4
-billion") and misses by more than 2.5% in either direction. Net additions mostly fell short (6 of 9). `validate`
+billion") and misses by more than 2.5% in either direction. Net additions fell short in most years to 2018 (8 of
+16 overall) and met the guidance since 2023. A target year that moves shows as two rows: 50,000 restaurants was
+"by 2027" in the 2023 investor update and "by the end of 2028" in the 2026 outlooks. `validate`
 checks that each statement reads as a plausible range for a year the report could be speaking about; it caught an
 early version taking the year from an introduction ("challenges faced in 2013 to persist in 2014").
 
 Other companies: implement `CompanyPlugin.extract_guidance` (and set `guidance_kinds`), picking the sentences and
 their year, and use `parse.guidance.parse_range` for the figures.
+
+## Document text and search
+
+The tables cover the figures; the rest of what McDonald's says (transcripts, CEO letters, decks, the text of the
+filings) is kept as plain text. `extract` stores every archived document's text once per content in
+`text/<sha256>.txt` (PDF pages separated by form feeds; HTML as paragraphs) and indexes it in `documents.csv` with
+its pages, characters and a note where the text is missing or thin. For MCD: 550 documents, 7,491 distinct pages.
+The 34 XBRL data files have no text of their own (the filing's HTML is archived separately), and four PDFs are
+mostly pictures (two 2021-2022 earnings release PDFs, the 2026 Investor Day supporting slides, the "McTrip" slides);
+there is no OCR. Two older annual reports carry permission-only encryption (an empty password), which `pypdf`
+opens like any viewer does.
+
+`finstock search MCD "<regex>"` (`--kind transcript`, `--since 2024-01-01`) and `api.search_documents` return each
+match with its date, document, page and some context, newest first; a PDF archived under several URLs is searched
+once. Searching is how the 2026 outlook phrasing ("approximately 2,100 net restaurant additions in 2026, targeting
+50,000 global units by the end of 2028") was found and added to the guidance reader.
 
 ## Business segments
 

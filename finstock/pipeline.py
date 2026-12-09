@@ -11,12 +11,14 @@ from pathlib import Path
 import pandas as pd
 
 from .crawl import market as market_source
+from .crawl import wayback
 from .crawl.archive import Archive
 from .crawl.http import AccessDenied, Fetcher, FetchError
 from .crawl.irsite import classify
 from .crawl.irsite import period_end as period_from_name
 from .models import Publication, PublicationRef
 from .parse import market
+from .parse import text as doc_text
 from .parse.guidance import guidance_table
 from .parse.ixbrl import IxbrlError, parse_xbrl
 from .parse.kpis import kpi_table
@@ -27,6 +29,7 @@ from .store import (
     load_prices,
     load_rates,
     market_dir,
+    save_documents,
     save_facts,
     save_guidance,
     save_kpis,
@@ -83,7 +86,8 @@ def crawl(
         return report
     report.found = len(refs)
     for ref in refs:
-        if ref.url in archive:
+        # A cut-off Wayback copy is fetched again (another capture may be whole); imported files are never replaced.
+        if ref.url in archive and (archive.get(ref.url).source != "wayback" or archive.complete(ref.url)):
             report.skipped += 1
             continue
         if limit is not None and len(report.downloaded) >= limit:
@@ -96,10 +100,32 @@ def crawl(
         except FetchError as exc:
             report.errors.append(str(exc))
             continue
-        archive.add(ref, resp.content, resp.content_type)
+        content, content_type = resp.content, resp.content_type
+        if source == "wayback" and not wayback.is_complete(content, ref.url):
+            content, content_type = _whole_capture(fetch, ref, content, content_type, report)
+            if ref.url in archive and not wayback.is_complete(content, ref.url):
+                continue  # already stored, and no capture is any better
+        archive.add(ref, content, content_type)
         report.downloaded.append(ref.url)
         log.info("downloaded %s %s", ref.kind, ref.url)
     return report
+
+
+def _whole_capture(
+    fetch: Fetcher, ref: PublicationRef, content: bytes, content_type: str, report: CrawlReport
+) -> tuple[bytes, str]:
+    """Another capture of a document whose archived copy is cut off, if the Wayback Machine has a whole one;
+    otherwise the cut-off copy, noted in the report."""
+    try:
+        for snapshot in wayback.alternative_captures(fetch, ref.url, ref.fetch_url or ""):
+            resp = fetch.get(snapshot)
+            if wayback.is_complete(resp.content, ref.url):
+                log.info("whole copy of %s at %s", ref.url, snapshot)
+                return resp.content, resp.content_type
+    except FetchError as exc:
+        report.errors.append(str(exc))
+    report.errors.append(f"{ref.url}: every archived copy is cut off ({len(content) // 1024} KB kept)")
+    return content, content_type
 
 
 def import_file(
@@ -155,6 +181,9 @@ class ExtractReport:
     guidance_documents: int = 0
     guidance: int = 0
     guidance_skipped: list[str] = field(default_factory=list)
+    text_documents: int = 0
+    text_pages: int = 0
+    text_errors: list[str] = field(default_factory=list)
 
 
 def _folder(url: str) -> str:
@@ -210,7 +239,50 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
         guidance = guidance_table(rows)
         report.guidance = len(guidance)
         save_guidance(plugin.ticker, guidance, root)
+    documents = extract_texts(archive, root, report)
+    save_documents(plugin.ticker, documents, root)
     return table, report
+
+
+def extract_texts(archive: Archive, root: str | Path | None, report: ExtractReport) -> pd.DataFrame:
+    """Plain text of every archived document, stored once per content (``text/<sha256>.txt``, pages separated by
+    form feeds) and indexed in ``documents.csv``. A text already stored is not extracted again."""
+    folder = archive.root / "text"
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for pub in archive.publications():
+        target = folder / f"{pub.sha256}.txt"
+        note = ""
+        if target.exists():
+            pages = target.read_text().split(doc_text.PAGE_BREAK)
+        else:
+            try:
+                pages = doc_text.document_text(archive.read(pub), pub.path)
+            except Exception as exc:  # a broken PDF must not stop the run
+                report.text_errors.append(f"{pub.url}: {exc}")
+                pages, note = [], f"unreadable: {exc}"
+            if pages:
+                tmp = target.with_suffix(".part")
+                tmp.write_text(doc_text.PAGE_BREAK.join(pages))
+                tmp.replace(target)
+        note = note or doc_text.note_for(pages, pub.path)
+        report.text_documents += bool(pages)
+        report.text_pages += len(pages)
+        rows.append(
+            {
+                "url": pub.url,
+                "kind": pub.kind,
+                "source": pub.source,
+                "title": pub.title,
+                "period_end": pub.period_end or "",
+                "published": pub.published or "",
+                "pages": len(pages),
+                "chars": sum(len(p) for p in pages),
+                "text_path": f"text/{pub.sha256}.txt" if pages else "",
+                "note": note,
+            }
+        )
+    return pd.DataFrame(rows, columns=doc_text.DOCUMENT_COLUMNS)
 
 
 @dataclass

@@ -36,6 +36,8 @@ GUIDANCE_LABELS = {
     "sga_pct_systemwide": "SG&A as % of systemwide sales",
     "interest_expense_growth": "Interest expense growth",
     "net_restaurant_additions": "Net restaurant additions",
+    "net_unit_growth": "Net restaurant unit growth",
+    "restaurants": "Restaurants (year end)",
     "restaurant_openings": "Restaurant openings",
     "unit_growth_contribution": "Net unit growth contribution to systemwide sales growth (cc)",
 }
@@ -103,10 +105,11 @@ def parse_range(text: str, unit: str) -> tuple[float, float, str] | None:
             return _point(value, m.group(1))
         return None
     if unit == "count":
-        m = re.search(rf"{_NUM}{_DASH}{_NUM}\s+(?:traditional\s+)?restaurants", t)
+        noun = r"\s+(?:traditional\s+|net\s+)?(?:restaurants\b|restaurant additions|global units|units)"
+        m = re.search(rf"{_NUM}{_DASH}{_NUM}{noun}", t)
         if m:
             return _f(m.group(1)), _f(m.group(2)), "range"
-        m = re.search(rf"(about|approximately|nearly|over|more than)?\s*{_NUM}\s+(?:traditional\s+)?restaurants", t)
+        m = re.search(rf"(about|approximately|nearly|over|more than)?\s*{_NUM}{noun}", t)
         return _point(_f(m.group(2)), m.group(1)) if m else None
     # Percentages (and percentage points), stored as fractions.
     m = re.search(r"\b(low|mid|high)(?:\s*-?\s*to\s*-?\s*(low|mid|high))?\s*-?\s*(\d+)\s*%\s*range", t)
@@ -205,6 +208,8 @@ def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFra
         "sga_growth_cc": row(kpis_annual, ("sga_growth_cc", "total")),
         "sga_pct_systemwide": row(annual, "sga").reindex(systemwide.index) / systemwide,
         "net_restaurant_additions": restaurants - restaurants.shift(1),
+        "net_unit_growth": (restaurants / restaurants.shift(1) - 1).round(4),
+        "restaurants": restaurants,
         "restaurant_openings": row(kpis_annual, ("restaurant_openings", "total")),
         "unit_growth_contribution": unit_growth.round(4),
     }

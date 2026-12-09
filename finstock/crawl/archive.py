@@ -35,6 +35,19 @@ class Archive:
         items = [p for p in self._items.values() if kinds is None or p.kind in kinds]
         return sorted(items, key=lambda p: (p.period_end or "", p.published or "", p.url))
 
+    def get(self, url: str) -> Publication:
+        return self._items[url]
+
+    def complete(self, url: str) -> bool:
+        """Whether the stored copy of ``url`` is whole (a PDF ends with its end-of-file marker)."""
+        pub = self._items[url]
+        if not pub.path.lower().endswith(".pdf"):
+            return True
+        with self.path(pub).open("rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 2048))
+            return b"%%EOF" in fh.read()
+
     def path(self, pub: Publication) -> Path:
         return self.root / pub.path
 

@@ -101,6 +101,9 @@ def cmd_extract(args: argparse.Namespace) -> int:
         print(f"read {rep.guidance_documents} outlook sections -> {rep.guidance} guidance statements")
     for s in rep.guidance_skipped:
         print(f"skipped {s}")
+    print(f"stored the text of {rep.text_documents} documents ({rep.text_pages:,} pages) for `finstock search`")
+    for s in rep.text_errors:
+        print(f"unreadable {s}")
     old = [s for s in rep.skipped if s.endswith("not an inline XBRL document")]
     if old:
         first, last = old[0].split()[1].rstrip(":"), old[-1].split()[1].rstrip(":")
@@ -291,6 +294,23 @@ def _fmt_kpi(value: float, unit: str) -> str:
     return f"{value:,.0f}"
 
 
+def cmd_search(args: argparse.Namespace) -> int:
+    hits = api.search_documents(args.ticker, args.pattern, args.kind or None, args.since, args.data)
+    if hits.empty:
+        print("no matches (run `finstock extract` first to store the documents' text)")
+        return 0
+    shown = hits.head(args.limit) if args.limit else hits
+    for r in shown.itertuples():
+        print(f"{r.date}  {r.kind}  {r.title[:70]}  (p. {r.page})")
+        print(f"    {r.snippet}")
+        print(f"    {r.url}")
+    print(
+        f"{len(hits)} matches in {hits['url'].nunique()} documents"
+        + (f", first {len(shown)} shown" if len(shown) < len(hits) else "")
+    )
+    return 0
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     for c in api.list_companies():
         print(f"{c['ticker']:6s} {c['name']} ({c['currency']})")
@@ -354,6 +374,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--last", type=int, default=10, help="number of periods (0 = all)")
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("search", help="find a word or regex in the text of every archived document")
+    p.add_argument("ticker")
+    p.add_argument("pattern", help='case-insensitive regular expression, e.g. "loyalty|digital"')
+    p.add_argument("--kind", action="append", help="document kind (repeatable): transcript, annual_report, ...")
+    p.add_argument("--since", default="", help="only documents dated on/after this ISO date")
+    p.add_argument("--limit", type=int, default=20, help="matches to print (0 = all)")
+    p.set_defaults(func=cmd_search)
 
     p = sub.add_parser("list", help="companies with a crawler")
     p.set_defaults(func=cmd_list)

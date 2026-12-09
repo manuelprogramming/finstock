@@ -1,0 +1,79 @@
+"""Plain text of archived documents, for reading and searching what the tables leave out (transcripts, letters,
+decks, the text of filings).
+
+``document_text`` returns one string per page: PDF pages as the PDF has them, an HTML document as one page of
+paragraphs. Slides that are pictures have no text layer and give (almost) nothing; there is no OCR. ``search`` finds
+a regular expression in stored texts and returns each hit with some context.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+from collections.abc import Iterable
+
+import pandas as pd
+
+from .guidance import paragraphs
+
+PAGE_BREAK = "\f"
+DOCUMENT_COLUMNS = ["url", "kind", "source", "title", "period_end", "published", "pages", "chars", "text_path", "note"]
+SEARCH_COLUMNS = ["date", "kind", "title", "page", "snippet", "url"]
+SPARSE_CHARS_PER_PAGE = 200  # fewer on average: slides that are pictures
+
+
+def document_text(content: bytes, name: str) -> list[str]:
+    """Text per page; empty for formats without text (images, XBRL instances, JSON)."""
+    lower = name.lower()
+    if lower.endswith(".pdf") or content.startswith(b"%PDF"):
+        return _pdf_pages(content)
+    if lower.endswith((".htm", ".html")):
+        return ["\n".join(paragraphs(content))]
+    if lower.endswith(".txt"):
+        return [content.decode("utf-8", "replace")]
+    return []
+
+
+def _pdf_pages(content: bytes) -> list[str]:
+    from pypdf import PdfReader
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)  # font warnings on nearly every deck
+    reader = PdfReader(io.BytesIO(content))
+    if reader.is_encrypted:
+        reader.decrypt("")  # permission-only encryption (empty user password); anything else raises
+    return [re.sub(r"[ \t]+", " ", page.extract_text() or "").strip() for page in reader.pages]
+
+
+def note_for(pages: list[str], name: str) -> str:
+    chars = sum(len(p) for p in pages)
+    if not pages:
+        if name.lower().endswith(".xml"):
+            return "XBRL data: the filing's own document is archived separately"
+        return "no text (format)"
+    if chars < SPARSE_CHARS_PER_PAGE * len(pages) and name.lower().endswith(".pdf"):
+        return "little text: pages are mostly pictures (no OCR)"
+    return ""
+
+
+def search(texts: Iterable[tuple[dict, str]], pattern: str, context: int = 160) -> pd.DataFrame:
+    """Every match of ``pattern`` (case-insensitive regex) in ``(document row, stored text)`` pairs, newest first."""
+    rx = re.compile(pattern, re.IGNORECASE)
+    rows = []
+    for doc, text in texts:
+        for page_no, page in enumerate(text.split(PAGE_BREAK), start=1):
+            for m in rx.finditer(page):
+                start, end = max(0, m.start() - context), min(len(page), m.end() + context)
+                snippet = re.sub(r"\s+", " ", page[start:end]).strip()
+                rows.append(
+                    {
+                        "date": doc.get("published") or doc.get("period_end") or "",
+                        "kind": doc["kind"],
+                        "title": doc["title"],
+                        "page": page_no,
+                        "snippet": ("…" if start else "") + snippet + ("…" if end < len(page) else ""),
+                        "url": doc["url"],
+                    }
+                )
+    df = pd.DataFrame(rows, columns=SEARCH_COLUMNS)
+    return df.sort_values(["date", "url", "page"], ascending=[False, True, True]).reset_index(drop=True)

@@ -490,8 +490,13 @@ GUIDANCE_RANGES = {  # plausible values per guidance item (fractions, currency u
     "interest_expense_growth": (-0.5, 1.0),
     "capex": (0.0, 1e12),
     "net_restaurant_additions": (-1e5, 1e5),
+    "net_unit_growth": (-0.2, 0.2),
+    "restaurants": (0.0, 1e6),
     "restaurant_openings": (0.0, 1e5),
 }
+
+
+LONG_TERM_ITEMS = {"restaurants", "net_unit_growth"}
 
 
 def guidance_checks(guidance: pd.DataFrame) -> list[Check]:
@@ -508,7 +513,9 @@ def guidance_checks(guidance: pd.DataFrame) -> list[Check]:
             problems.append("low above high")
         if any(not lo <= v <= hi for v in values):
             problems.append(f"outside [{lo:g}, {hi:g}]")
-        if not year <= int(row["fy"]) <= year + 1:
+        # Long-term targets reach further: investor updates, and unit targets inside an outlook ("50,000 by 2028").
+        horizon = 5 if row["form"] == "investor_update" or row["item"] in LONG_TERM_ITEMS else 1
+        if not year <= int(row["fy"]) <= year + horizon:
             problems.append(f"target year {int(row['fy'])} from a {year} report")
         detail = "; ".join(problems) if problems else f"{row['qualifier']} {values} ({row['report_end']})"
         out.append(Check(name, f"FY{int(row['fy'])}", "fail" if problems else "ok", detail))

@@ -11,6 +11,7 @@ from .parse.guidance import GUIDANCE_COLUMNS
 from .parse.kpis import KPI_COLUMNS
 from .parse.market import PRICE_COLUMNS, RATE_COLUMNS
 from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS
+from .parse.text import DOCUMENT_COLUMNS
 
 DATA_ENV = "FINSTOCK_DATA"
 
@@ -149,3 +150,29 @@ def load_guidance(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     df = pd.read_csv(path, dtype={"report_end": str, "filed": str, "qualifier": str})
     df["qualifier"] = df["qualifier"].fillna("")
     return df[GUIDANCE_COLUMNS]
+
+
+def text_dir(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "text"
+
+
+def documents_path(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "documents.csv"
+
+
+def save_documents(ticker: str, documents: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = documents_path(ticker, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    documents.to_csv(path, index=False)
+    return path
+
+
+def load_documents(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """One row per archived document with its stored text (``text_path`` relative to the company folder)."""
+    path = documents_path(ticker, root)
+    if not path.exists():
+        return pd.DataFrame(columns=DOCUMENT_COLUMNS)
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    df["pages"] = df["pages"].astype(int)
+    df["chars"] = df["chars"].astype(int)
+    return df[DOCUMENT_COLUMNS]

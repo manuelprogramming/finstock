@@ -325,6 +325,12 @@ class _Reader:
                 kpi = "comparable_guest_counts" if guest and n == len(pairs) - 1 else "comparable_sales"
                 self.add(kpi, seg, cur, "pure", months, "comparable_sales", scale=0.01)
                 self.add(kpi, seg, prior, "pure", months, "comparable_sales", True, 0.01)
+            # Until mid-2015 the table opens with the quarter's last month ("Months Ended | Quarters Ended | ..."):
+            # the two values left of the pairs. The monthly sales releases skip that month.
+            first = _PERIOD.search(_header(table))
+            if first and _months(first.group(0)) == 1 and len(row.values) - 2 * len(pairs) == 2:
+                self.add("comparable_sales", seg, row.values[0], "pure", 1, "comparable_sales", scale=0.01)
+                self.add("comparable_sales", seg, row.values[1], "pure", 1, "comparable_sales", True, 0.01)
 
     def systemwide_sales(self, table: Table) -> None:
         for row in _body(table):
@@ -582,3 +588,86 @@ def sga_text(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict
         )
         return [row] if row else []
     return []
+
+
+_MONTHS = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+_MONTH_END = re.compile(r"\b(" + "|".join(_MONTHS) + r")\b(?:\s+(\d{1,2}),?)?", re.IGNORECASE)
+
+
+def _month_end(text: str, year: int) -> str | None:
+    m = _MONTH_END.search(text)
+    if not m:
+        return None
+    month = _MONTHS.index(m.group(1).lower()) + 1
+    return f"{year}-{month:02d}-{calendar.monthrange(year, month)[1]:02d}"
+
+
+def monthly_sales(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict]:
+    """Comparable sales and systemwide sales growth for one month, by segment, from the monthly sales releases
+    (8-K item 7.01, 2007 to 2015). Two layouts:
+
+    - until 2009: "February Comparable Sales" over "Month-to-Date | Year-to-Date", columns this year, last year,
+      year-to-date this year, last year;
+    - from 2010: "Month ended May 31, | 2011 | 2010 | Reported | Currency": comparable sales this year and last,
+      systemwide sales growth as reported and in constant currencies, then the same for the year-to-date.
+
+    Only this month's figures are kept: last year's are in the release a year earlier, and the year-to-date ones
+    repeat the quarterly supplements."""
+    if not pub.path.endswith((".htm", ".html")):
+        return []
+    rows: list[dict] = []
+    for table in tables(content):
+        text = table.text.lower()
+        if "comparable" not in text or "month" not in text:
+            continue
+        years = [int(y) for y in re.findall(r"\b(20\d\d)\b", text)]
+        if not years:
+            continue
+        year = years[0]
+        month_line = next(
+            (
+                r.text
+                for r in table.rows
+                if re.search(r"month ended|comparable sales", r.text, re.I) and _MONTH_END.search(r.text)
+            ),
+            "",
+        )
+        end = _month_end(month_line or table.context[-200:], year)
+        if end is None:
+            continue
+        new_layout = "constant" in text
+        for row in table.rows:
+            if re.match(r"year[- ]to[- ]date", row.text, re.IGNORECASE):
+                break  # the year-to-date block of the newer layout
+            label = row.label
+            seg = "total" if re.search(r"mcdonald", label, re.IGNORECASE) else segment(label)
+            if seg is None or seg == "total" and not re.search(r"mcdonald", label, re.IGNORECASE):
+                continue
+            values = row.values
+            if len(values) < 2:
+                continue
+            found = [("comparable_sales", values[0])]
+            if new_layout and len(values) >= 4:
+                found += [("systemwide_sales_growth", values[2]), ("systemwide_sales_growth_cc", values[3])]
+            for kpi, value in found:
+                if value is None:
+                    continue
+                r = kpi_row(pub, kpi, seg, round(value / 100, 4), "pure", end, 1, "monthly sales", fye_month)
+                if r:
+                    rows.append(r)
+        if rows:
+            break
+    return rows

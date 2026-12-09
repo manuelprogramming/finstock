@@ -7,6 +7,7 @@
 >>> api.get_kpis("MCD")                   # comparable sales, systemwide sales, restaurant counts by segment
 >>> api.get_segments("MCD")               # revenue, operating income, capex, ... per business segment
 >>> api.get_guidance_vs_actual("MCD")     # outlook statements (capex, tax rate, margin, ...) against results
+>>> api.search_documents("MCD", "loyalty", ["transcript"])   # text of transcripts, decks, letters, filings
 >>> api.get_valuation("MCD")              # price, market cap, P/E, EV/EBITDA, yields (needs `finstock market`)
 """
 
@@ -20,11 +21,22 @@ from . import analysis
 from .parse import guidance as guidance_tables
 from .parse import kpis as kpi_tables
 from .parse import market, normalize
+from .parse import text as doc_text
 from .registry import get_plugin, tickers
-from .store import load_facts, load_guidance, load_kpis, load_prices, load_rates, load_segments
+from .store import (
+    data_dir,
+    load_documents,
+    load_facts,
+    load_guidance,
+    load_kpis,
+    load_prices,
+    load_rates,
+    load_segments,
+)
 
 __all__ = [
     "get_facts",
+    "get_documents",
     "get_financials",
     "get_guidance",
     "get_guidance_vs_actual",
@@ -36,6 +48,7 @@ __all__ = [
     "get_segment_facts",
     "get_segments",
     "get_valuation",
+    "search_documents",
     "labels",
     "list_companies",
 ]
@@ -124,6 +137,35 @@ def get_guidance_vs_actual(ticker: str, root: str | Path | None = None) -> pd.Da
     kpis = kpi_tables.wide(load_kpis(ticker, root), "annual")
     actual = guidance_tables.actuals(get_financials(ticker, "annual", root), get_metrics(ticker, "annual", root), kpis)
     return guidance_tables.compare(guidance, actual)
+
+
+def get_documents(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Every archived document: kind, title, dates, pages and characters of text, and a note where the text is
+    missing or thin (XBRL data files, slides that are pictures)."""
+    return load_documents(ticker, root)
+
+
+def search_documents(
+    ticker: str,
+    pattern: str,
+    kinds: list[str] | None = None,
+    since: str = "",
+    root: str | Path | None = None,
+) -> pd.DataFrame:
+    """Matches of ``pattern`` (case-insensitive regex) in the text of every archived document, newest first: date,
+    kind, title, page, snippet, url. ``kinds`` limits the document kinds ("transcript", "annual_report", ...);
+    ``since`` the date. A document archived under several URLs (Wayback copies of one PDF) is searched once."""
+    docs = load_documents(ticker, root)
+    docs = docs[docs["text_path"] != ""]
+    if kinds:
+        docs = docs[docs["kind"].isin(kinds)]
+    date = docs["published"].where(docs["published"] != "", docs["period_end"])
+    if since:
+        docs = docs[date >= since]
+    docs = docs.drop_duplicates("text_path")
+    folder = data_dir(root) / ticker.upper()
+    texts = ((row, (folder / row["text_path"]).read_text()) for row in docs.to_dict("records"))
+    return doc_text.search(texts, pattern)
 
 
 def get_prices(ticker: str, source: str = "tiingo", root: str | Path | None = None) -> pd.DataFrame:

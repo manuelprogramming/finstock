@@ -83,3 +83,40 @@ def documents(fetch: Fetcher, site: IrSite, since: str = "") -> list[Publication
         for ref in parse_cdx(rows, site, since):
             found.setdefault(ref.url, ref)
     return list(found.values())
+
+
+def captures_query(url: str) -> str:
+    """CDX request for every successful capture of one URL (newest last)."""
+    params = {
+        "url": re.sub(r"^https?://", "", url),
+        "output": "json",
+        "fl": "timestamp,original,length",
+        "filter": "statuscode:200",
+    }
+    return f"{CDX_URL}?{urlencode(params)}"
+
+
+def alternative_captures(fetch: Fetcher, url: str, tried: str = "") -> list[str]:
+    """Snapshot URLs of the other captures of ``url``, newest first, one per distinct record size. Some captures
+    are cut off (the archive stored only the first megabytes); a later or earlier one may be whole."""
+    rows = json.loads(fetch.get(captures_query(url)).content or b"[]")
+    if not rows:
+        return []
+    header, *captures = rows
+    col = {name: i for i, name in enumerate(header)}
+    out, sizes = [], set()
+    for row in reversed(captures):
+        snapshot = SNAPSHOT_URL.format(timestamp=row[col["timestamp"]], url=row[col["original"]])
+        size = row[col["length"]] if "length" in col else snapshot
+        if snapshot == tried or size in sizes:
+            continue
+        sizes.add(size)
+        out.append(snapshot)
+    return out
+
+
+def is_complete(content: bytes, url: str) -> bool:
+    """False for a PDF without its end-of-file marker (a truncated download or capture); other types pass."""
+    if not urlsplit(url).path.lower().endswith(".pdf") and not content.startswith(b"%PDF"):
+        return True
+    return b"%%EOF" in content[-2048:]

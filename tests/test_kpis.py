@@ -160,7 +160,8 @@ def test_layout_with_monthly_columns_and_guest_counts():
     assert v[("comparable_sales", "europe", 12, "2011-12-31")] == 0.059
     assert v[("comparable_sales", "europe", 12, "2010-12-31")] == 0.044
     assert v[("comparable_guest_counts", "total", 12, "2011-12-31")] == 0.037
-    assert ("comparable_sales", "us", 1, "2011-12-31") not in v
+    assert v[("comparable_sales", "us", 1, "2011-12-31")] == 0.098  # the month: the monthly releases skip it
+    assert v[("comparable_sales", "europe", 1, "2010-12-31")] == -0.005
 
 
 def test_layout_with_a_heading_per_column():
