@@ -14,11 +14,15 @@ from .models import Publication, PublicationRef
 DEFAULT_MAPPING = Path(__file__).with_name("concepts.toml")
 
 
+# Statement groups read from the notes: kept out of the statements (``api.get_financials``) and shown apart.
+NOTE_STATEMENTS = ("debt", "leases", "sbc", "tax", "schedule")
+
+
 @dataclass(frozen=True)
 class Concept:
     key: str
     label: str
-    statement: str  # "income", "balance", "cashflow", "per_share", "kpi"
+    statement: str  # "income", "balance", "cashflow", "per_share", "cover", or a note group (NOTE_STATEMENTS)
     tags: tuple[str, ...]  # XBRL tags in order of preference
     additive: bool = True  # quarters of a flow can be derived from year-to-date differences
     components: tuple[str, ...] = ()  # tags that add up to the concept, used when no tag in ``tags`` is reported

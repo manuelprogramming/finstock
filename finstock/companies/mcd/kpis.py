@@ -96,6 +96,7 @@ KPI_LABELS = {  # also the display order
     "countries": "Countries",
     "restaurant_openings": "Restaurants opened",
     "restaurant_closings": "Restaurants closed",
+    "employees": "Employees (Company and Company-operated restaurants)",
     "revenue": "Revenues",
     "restaurant_revenues": "Franchised revenues + company-operated sales",
     "franchised_revenues": "Franchised revenues",
@@ -549,6 +550,76 @@ def openings(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict
                 if row and value:
                     rows.append(row)
     return rows
+
+
+_DEBT = re.compile(
+    r"debt (?:balances|obligations)[^:]{0,160}?\(in millions\):?\s*"
+    r"(.{0,400}?thereafter\s*[–—-]\s*\$\s*[\d,]+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_DEBT_YEAR = re.compile(r"(\d{4})\s*[–—-]\s*\$\s*([\d,]+(?:\.\d+)?)")
+_DEBT_AFTER = re.compile(r"thereafter\s*[–—-]\s*\$\s*([\d,]+(?:\.\d+)?)", re.IGNORECASE)
+
+
+def debt_maturities(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict]:
+    """Debt principal due in each of the next five years and thereafter, from the 10-K's financing note ("... for
+    2023 debt balances, before fair value adjustments ..., are as follows (in millions): 2024–$2,192.4; ...;
+    Thereafter-$24,439.3"). The text goes back to 2003, and the FY2023 XBRL tags are shifted by a year (the
+    year-two tag holds 2024, the after-five tag 2028), so ``api.get_schedules`` prefers these values."""
+    for text in paragraphs(content):
+        m = _DEBT.search(text)
+        if not m:
+            continue
+        years = [(int(y), float(v.replace(",", ""))) for y, v in _DEBT_YEAR.findall(m.group(1))]
+        after = _DEBT_AFTER.search(m.group(1))
+        base = years[0][0] - 1 if years else 0
+        if len(years) != 5 or [y for y, _ in years] != list(range(base + 1, base + 6)) or not after:
+            continue
+        end = f"{base}-{fye_month:02d}-{calendar.monthrange(base, fye_month)[1]:02d}"
+        values = [v for _, v in years] + [float(after.group(1).replace(",", ""))]
+        keys = ["debt_due_y1", "debt_due_y2", "debt_due_y3", "debt_due_y4", "debt_due_y5", "debt_due_after5"]
+        note = m.group(0)[:300]
+        rows = [
+            kpi_row(pub, k, "total", float(round(v * 1e6)), "USD", end, None, "10-K text", fye_month, note)
+            for k, v in zip(keys, values, strict=True)
+        ]
+        return [r for r in rows if r]
+    return []
+
+
+_EMPLOYEES = re.compile(
+    r"employees[^.]{0,220}?\b(?:was|were|totaling|totaled)\s+(?:approximately|about|over|more than)\s+([\d,]{6,9})"
+    r"(?:\s+worldwide)?(?:\s+as of year[- ]end\s*(\d{4})?)?",
+    re.IGNORECASE,
+)
+_EMPLOYEES_AVERAGE = re.compile(
+    r"During (\d{4}), the Company.s average number of employees worldwide[^.]{0,120}?was approximately ([\d,]{6,9})",
+    re.IGNORECASE,
+)
+
+
+def employees(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict]:
+    """Company employees worldwide (corporate offices and Company-operated restaurants; not the franchisees' staff)
+    from Item 1 of the 10-K: "... was approximately 205,000 as of year-end 2019", "totaled over 150,000 worldwide
+    as of year-end 2025". Until FY2005 the 10-K gives the year's average ("During 2005, the Company's average number
+    of employees ... was approximately 447,000"), kept with that note. A year-end figure without a year (FY2006) is
+    the report's own year."""
+    year_end = (pub.period_end or "")[:4]
+    for text in paragraphs(content):
+        m = _EMPLOYEES_AVERAGE.search(text)
+        if m:
+            year, value, note = m.group(1), m.group(2), "average for the year: " + m.group(0)[:250]
+        else:
+            m = _EMPLOYEES.search(text)
+            if not m or not (m.group(2) or year_end):
+                continue
+            year, value, note = m.group(2) or year_end, m.group(1), m.group(0)[:300]
+        end = f"{year}-{fye_month:02d}-{calendar.monthrange(int(year), fye_month)[1]:02d}"
+        row = kpi_row(
+            pub, "employees", "total", float(value.replace(",", "")), "count", end, None, "10-K text", fye_month, note
+        )
+        return [row] if row else []
+    return []
 
 
 _SGA = re.compile(r"selling, general (?:&|and) administrative expenses", re.IGNORECASE)

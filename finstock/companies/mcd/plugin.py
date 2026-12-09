@@ -57,7 +57,8 @@ class McDonalds(CompanyPlugin):
 
     # Comparable sales, systemwide sales, franchised sales and restaurant counts from the quarterly supplement
     # (8-K item 2.02, exhibit 99.2); see kpis.py.
-    # 10-K: restaurants opened and closed; exhibits and investor releases (2007-2015): monthly sales
+    # 10-K: restaurants opened and closed, debt maturities, employees.
+    # Exhibits and investor releases (2007-2015): monthly sales.
     kpi_kinds = frozenset({"supplement", "10-K", "exhibit", "press_release"})
     kpi_labels = kpis.KPI_LABELS
     result_tables = frozenset(kpis.RESULT_SECTIONS)
@@ -94,7 +95,9 @@ class McDonalds(CompanyPlugin):
 
     def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         if pub.kind == "10-K":
-            return kpis.openings(pub, content, self.fiscal_year_end_month), []
+            fye = self.fiscal_year_end_month
+            rows = kpis.openings(pub, content, fye) + kpis.debt_maturities(pub, content, fye)
+            return rows + kpis.employees(pub, content, fye), []
         if pub.kind in ("exhibit", "press_release"):
             return kpis.monthly_sales(pub, content, self.fiscal_year_end_month), []
         if "2.02" not in pub.title:  # supplements to investor-day releases (item 7.01) have other tables

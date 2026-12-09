@@ -20,8 +20,9 @@ import pandas as pd
 from . import analysis
 from .parse import guidance as guidance_tables
 from .parse import kpis as kpi_tables
-from .parse import market, normalize
+from .parse import market, normalize, notes
 from .parse import text as doc_text
+from .plugin import NOTE_STATEMENTS
 from .registry import get_plugin, tickers
 from .store import (
     data_dir,
@@ -43,6 +44,9 @@ __all__ = [
     "get_kpis",
     "get_kpi_facts",
     "get_metrics",
+    "get_note_metrics",
+    "get_notes",
+    "get_schedules",
     "get_prices",
     "get_rates",
     "get_segment_facts",
@@ -67,16 +71,60 @@ def get_facts(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     return load_facts(ticker, root)
 
 
+def _statement_concepts(ticker: str, notes: bool) -> dict:
+    concepts = get_plugin(ticker).concepts()
+    return {k: c for k, c in concepts.items() if (c.statement in NOTE_STATEMENTS) == notes}
+
+
 def get_financials(ticker: str, freq: str = "annual", root: str | Path | None = None) -> pd.DataFrame:
     """Statements as concept x period. ``freq`` is "annual" (FY2025, ...) or "quarterly" (2025Q3, ...)."""
-    plugin = get_plugin(ticker)
-    concepts = plugin.concepts()
+    concepts = _statement_concepts(ticker, notes=False)
     facts = load_facts(ticker, root)
     if freq == "annual":
         return normalize.annual(facts, concepts)
     if freq == "quarterly":
         return normalize.quarterly(facts, concepts)[0]
     raise ValueError("freq must be 'annual' or 'quarterly'")
+
+
+def get_notes(ticker: str, freq: str = "annual", root: str | Path | None = None) -> pd.DataFrame:
+    """Figures from the notes to the statements, concept x period: debt (fair value, commercial paper, interest
+    paid), leases (liabilities, right-of-use assets, rent paid and received), share-based compensation, and income
+    taxes (current / deferred, U.S. federal / state / foreign, cash paid, pretax income U.S. / foreign), and (annual
+    only) the employee count where a company plugin reads it from the 10-K text. Mostly annual (10-K); payment
+    schedules by year are in ``get_schedules``."""
+    found = {k: c for k, c in _statement_concepts(ticker, notes=True).items() if c.statement != "schedule"}
+    # Grouped by note (a company's mapping can add concepts to a group after the shared ones).
+    concepts = {k: found[k] for g in NOTE_STATEMENTS for k in found if found[k].statement == g}
+    facts = load_facts(ticker, root)
+    facts = facts[facts["concept"].isin(concepts)]
+    if freq == "annual":
+        table = notes.clean_notes(normalize.annual(facts, concepts))
+        return notes.with_employees(table, load_kpis(ticker, root))
+    if freq == "quarterly":
+        return notes.clean_notes(normalize.quarterly(facts, concepts)[0])
+    raise ValueError("freq must be 'annual' or 'quarterly'")
+
+
+def get_schedules(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Amounts due by year after each fiscal year end, (schedule, due) x fiscal year: ``debt`` (principal),
+    ``lease`` (payments the company owes as lessee), ``rent`` (rent it will receive from franchisees as lessor);
+    ``due`` is "year 1" .. "year 5", "after 5" and "total" (the sum where the filing gives no total). Where a
+    company plugin reads a schedule from the filing text (McDonald's debt, back to FY2003), the text wins."""
+    concepts = {k: c for k, c in _statement_concepts(ticker, notes=True).items() if c.statement == "schedule"}
+    facts = load_facts(ticker, root)
+    wide = normalize.annual(facts[facts["concept"].isin(concepts)], concepts)
+    return notes.schedules(wide, notes.text_schedule(load_kpis(ticker, root)))
+
+
+def get_note_metrics(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Annual metrics that combine the notes with the statements: lease-adjusted net debt and leverage, debt due
+    within two years, rent received / rent paid, share-based compensation against revenue and FCF, cash tax rate,
+    current share of tax expense, foreign share of pretax income, interest paid / expense."""
+    fin = get_financials(ticker, "annual", root)
+    return notes.note_metrics(
+        fin, get_notes(ticker, "annual", root), get_schedules(ticker, root), get_metrics(ticker, "annual", root)
+    )
 
 
 def get_metrics(ticker: str, freq: str = "annual", root: str | Path | None = None) -> pd.DataFrame:
@@ -209,6 +257,7 @@ def labels(ticker: str) -> dict[str, str]:
         | plugin.extra_labels
         | market.VALUATION_LABELS
         | guidance_tables.GUIDANCE_LABELS
+        | notes.NOTE_METRIC_LABELS
     )
     # KPI keys that are also statement concepts ("revenue" read from a release) keep the statement label.
     return out | {k: v for k, v in (plugin.kpi_labels | plugin.segment_labels).items() if k not in out}

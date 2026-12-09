@@ -187,3 +187,217 @@ tags = ["us-gaap:PaymentsForRepurchaseOfCommonStock"]
 label = "Cash from financing"
 statement = "cashflow"
 tags = ["us-gaap:NetCashProvidedByUsedInFinancingActivities"]
+
+# --- Notes (10-K; shown with `show --notes`, not in the statements) ------------------------------------------------
+# Debt
+[concepts.debt_fair_value]
+label = "Debt at fair value"
+statement = "debt"
+tags = ["us-gaap:LongTermDebtFairValue"]
+
+[concepts.commercial_paper]
+label = "Commercial paper"
+statement = "debt"
+tags = ["us-gaap:CommercialPaper"]
+
+[concepts.interest_paid]
+label = "Interest paid (cash)"
+statement = "debt"
+tags = ["us-gaap:InterestPaidNet", "us-gaap:InterestPaid"]
+
+# Leases (the company as lessee, and as lessor to franchisees)
+[concepts.lease_liabilities]
+label = "Lease liabilities"
+statement = "leases"
+tags = ["us-gaap:OperatingLeaseLiability"]
+
+[concepts.right_of_use_assets]
+label = "Right-of-use assets"
+statement = "leases"
+tags = ["us-gaap:OperatingLeaseRightOfUseAsset"]
+
+[concepts.lease_discount_rate]
+label = "Lease discount rate (weighted average)"
+statement = "leases"
+tags = ["us-gaap:OperatingLeaseWeightedAverageDiscountRatePercent"]
+additive = false
+
+[concepts.lease_payments]
+label = "Lease payments (operating lease liabilities)"
+statement = "leases"
+tags = ["us-gaap:PaymentsOfLeaseLiabilities"]
+
+# Share-based compensation
+[concepts.sbc_expense]
+label = "Share-based compensation expense"
+statement = "sbc"
+tags = ["us-gaap:ShareBasedCompensation"]
+
+[concepts.sbc_expense_after_tax]
+label = "Share-based compensation expense, after tax"
+statement = "sbc"
+tags = ["us-gaap:AllocatedShareBasedCompensationExpenseNetOfTax"]
+
+[concepts.sbc_unrecognized]
+label = "Unrecognised share-based compensation cost"
+statement = "sbc"
+tags = ["us-gaap:EmployeeServiceShareBasedCompensationNonvestedAwardsTotalCompensationCostNotYetRecognized"]
+
+[concepts.options_outstanding]
+label = "Stock options outstanding (million shares)"
+statement = "sbc"
+tags = ["us-gaap:ShareBasedCompensationArrangementByShareBasedPaymentAwardOptionsOutstandingNumber"]
+additive = false
+
+# Income taxes
+[concepts.current_tax]
+label = "Current tax expense"
+statement = "tax"
+tags = ["us-gaap:CurrentIncomeTaxExpenseBenefit"]
+
+[concepts.current_tax_federal]
+label = "  current: U.S. federal"
+statement = "tax"
+tags = ["us-gaap:CurrentFederalTaxExpenseBenefit"]
+
+[concepts.current_tax_state]
+label = "  current: U.S. state"
+statement = "tax"
+tags = ["us-gaap:CurrentStateAndLocalTaxExpenseBenefit"]
+
+[concepts.current_tax_foreign]
+label = "  current: foreign"
+statement = "tax"
+tags = ["us-gaap:CurrentForeignTaxExpenseBenefit"]
+
+[concepts.deferred_tax]
+label = "Deferred tax expense"
+statement = "tax"
+tags = ["us-gaap:DeferredIncomeTaxExpenseBenefit"]
+
+[concepts.deferred_tax_federal]
+label = "  deferred: U.S. federal"
+statement = "tax"
+tags = ["us-gaap:DeferredFederalIncomeTaxExpenseBenefit"]
+
+[concepts.deferred_tax_state]
+label = "  deferred: U.S. state"
+statement = "tax"
+tags = ["us-gaap:DeferredStateAndLocalIncomeTaxExpenseBenefit"]
+
+[concepts.deferred_tax_foreign]
+label = "  deferred: foreign"
+statement = "tax"
+tags = ["us-gaap:DeferredForeignIncomeTaxExpenseBenefit"]
+
+[concepts.taxes_paid]
+label = "Income taxes paid (cash)"
+statement = "tax"
+tags = ["us-gaap:IncomeTaxesPaidNet", "us-gaap:IncomeTaxesPaid"]
+
+[concepts.pretax_income_us]
+label = "Pretax income: U.S."
+statement = "tax"
+tags = ["us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic"]
+
+[concepts.pretax_income_foreign]
+label = "Pretax income: foreign"
+statement = "tax"
+tags = ["us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign"]
+
+[concepts.unrecognized_tax_benefits]
+label = "Unrecognised tax benefits"
+statement = "tax"
+tags = ["us-gaap:UnrecognizedTaxBenefits"]
+
+# Schedules: amounts due by year after the balance sheet date (undiscounted). `api.get_schedules` lays them out.
+# Debt principal
+[concepts.debt_due_y1]
+label = "Debt due: year 1"
+statement = "schedule"
+tags = ["us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths"]
+[concepts.debt_due_y2]
+label = "Debt due: year 2"
+statement = "schedule"
+tags = ["us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearTwo"]
+[concepts.debt_due_y3]
+label = "Debt due: year 3"
+statement = "schedule"
+tags = ["us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearThree"]
+[concepts.debt_due_y4]
+label = "Debt due: year 4"
+statement = "schedule"
+tags = ["us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFour"]
+[concepts.debt_due_y5]
+label = "Debt due: year 5"
+statement = "schedule"
+tags = ["us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInYearFive"]
+[concepts.debt_due_after5]
+label = "Debt due: after year 5"
+statement = "schedule"
+tags = ["us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalAfterYearFive"]
+
+# Lease payments the company owes (ASC 842 from 2019; "future minimum payments" under ASC 840 before)
+[concepts.lease_due_y1]
+label = "Lease payments due: year 1"
+statement = "schedule"
+# At a fiscal year end the "remainder of the fiscal year" is the next twelve months (FY2019 uses it).
+tags = [
+    "us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueNextTwelveMonths",
+    "us-gaap:LesseeOperatingLeaseLiabilityPaymentsRemainderOfFiscalYear",
+    "us-gaap:OperatingLeasesFutureMinimumPaymentsDueCurrent",
+]
+[concepts.lease_due_y2]
+label = "Lease payments due: year 2"
+statement = "schedule"
+tags = ["us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueYearTwo", "us-gaap:OperatingLeasesFutureMinimumPaymentsDueInTwoYears"]
+[concepts.lease_due_y3]
+label = "Lease payments due: year 3"
+statement = "schedule"
+tags = ["us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueYearThree", "us-gaap:OperatingLeasesFutureMinimumPaymentsDueInThreeYears"]
+[concepts.lease_due_y4]
+label = "Lease payments due: year 4"
+statement = "schedule"
+tags = ["us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueYearFour", "us-gaap:OperatingLeasesFutureMinimumPaymentsDueInFourYears"]
+[concepts.lease_due_y5]
+label = "Lease payments due: year 5"
+statement = "schedule"
+tags = ["us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueYearFive", "us-gaap:OperatingLeasesFutureMinimumPaymentsDueInFiveYears"]
+[concepts.lease_due_after5]
+label = "Lease payments due: after year 5"
+statement = "schedule"
+tags = ["us-gaap:LesseeOperatingLeaseLiabilityPaymentsDueAfterYearFive", "us-gaap:OperatingLeasesFutureMinimumPaymentsDueThereafter"]
+[concepts.lease_due_total]
+label = "Lease payments due: total"
+statement = "schedule"
+tags = ["us-gaap:LesseeOperatingLeaseLiabilityPaymentsDue", "us-gaap:OperatingLeasesFutureMinimumPaymentsDue"]
+
+# Rent the company will receive as lessor (from franchisees)
+[concepts.rent_receivable_y1]
+label = "Rent receivable: year 1"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceivedNextTwelveMonths", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivableCurrent"]
+[concepts.rent_receivable_y2]
+label = "Rent receivable: year 2"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceivedTwoYears", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivableInTwoYears"]
+[concepts.rent_receivable_y3]
+label = "Rent receivable: year 3"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceivedThreeYears", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivableInThreeYears"]
+[concepts.rent_receivable_y4]
+label = "Rent receivable: year 4"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceivedFourYears", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivableInFourYears"]
+[concepts.rent_receivable_y5]
+label = "Rent receivable: year 5"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceivedFiveYears", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivableInFiveYears"]
+[concepts.rent_receivable_after5]
+label = "Rent receivable: after year 5"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceivedThereafter", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivableThereafter"]
+[concepts.rent_receivable_total]
+label = "Rent receivable: total"
+statement = "schedule"
+tags = ["us-gaap:LessorOperatingLeasePaymentsToBeReceived", "us-gaap:OperatingLeasesFutureMinimumPaymentsReceivable"]

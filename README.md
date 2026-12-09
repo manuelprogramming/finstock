@@ -23,6 +23,7 @@ uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sa
 uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
 uv run finstock show MCD --quarterly --results # release tables: revenues, margins, currency effects by segment
 uv run finstock show MCD --guidance            # outlook (capex, tax rate, margin, ...) against reported results
+uv run finstock show MCD --notes               # 10-K notes: debt, leases, share-based pay, taxes, employees, schedules
 uv run finstock search MCD "loyalty" --kind transcript   # text of every archived document (filings, decks, letters)
 export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
 uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
@@ -45,6 +46,9 @@ api.get_segments("MCD")  # (concept, segment) x year: revenue, operating income 
 api.get_segment_facts("MCD")  # every segment value with its source filing
 api.get_guidance("MCD")  # every outlook statement: item, target year, low/high, the sentence and its report
 api.get_guidance_vs_actual("MCD")  # first and latest guidance per item and year, revisions, actual, within/above/below
+api.get_notes("MCD")  # 10-K notes: debt fair value, leases, share-based pay, tax split, employees
+api.get_schedules("MCD")  # (debt | lease | rent, year 1..5 / after 5 / total) x fiscal year
+api.get_note_metrics("MCD")  # lease-adjusted leverage, debt due in 2 years, FCF after SBC, cash tax rate, ...
 api.get_valuation("MCD")  # price, market cap, EV, P/E, EV/EBITDA, yields vs the 10-year Treasury, EUR figures
 api.get_prices("MCD")  # daily close, adjusted close, dividends, splits (Tiingo)
 api.get_rates()  # daily treasury_3m/2y/10y/30y, euro_aaa_10y, eur_usd
@@ -96,17 +100,18 @@ finstock/
   parse/            pure: ixbrl.py (inline XBRL and XBRL instances), normalize.py (statements), links.py,
                     tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables),
                     guidance.py (outlook ranges vs results), market.py (prices, rates, valuation),
-                    text.py (document text and search)
+                    text.py (document text and search), notes.py (10-K schedules and note metrics)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
   validate.py       checks; analysis.py metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv,
                     documents.csv + text/
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
-                    kpis.py (reader for the quarterly supplement tables)
+                    kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees)
 ```
 
 Extraction rules worth knowing:
 
-- Only company-level facts (no XBRL dimensions) feed the statements; facts on the business-segments axis alone
+- Only company-level facts (no XBRL dimensions, or only a standard axis's own `us-gaap:...Domain` member, which by
+  XBRL convention is the total) feed the statements; facts on the business-segments axis alone
   go to `segments.csv` (see Business segments).
 - The same period appears in several filings. The preferred tag wins, then the most recent filing, so restated
   figures replace the originals.
@@ -278,6 +283,48 @@ opens like any viewer does.
 match with its date, document, page and some context, newest first; a PDF archived under several URLs is searched
 once. Searching is how the 2026 outlook phrasing ("approximately 2,100 net restaurant additions in 2026, targeting
 50,000 global units by the end of 2028") was found and added to the guidance reader.
+
+## Notes to the statements
+
+The 10-K notes carry what a valuation needs beyond the statements: when the debt falls due, how large the leases
+are, what share-based pay costs, and how much tax is paid in cash. Most of it is XBRL-tagged, so it is mapped like
+the statements (`concepts.toml`, statement groups `debt`, `leases`, `sbc`, `tax`, `schedule`) but kept out of
+`get_financials` and the statement checks. `show --notes` prints it; from Python `get_notes`, `get_schedules` and
+`get_note_metrics`.
+
+| note | figures | MCD years |
+|---|---|---|
+| debt | fair value, commercial paper, interest paid | FY2007-2025 (fair value FY2020-; CP FY2023-) |
+| leases | lease liabilities, right-of-use assets, discount rate, rent paid (lessee) and received (lessor) | FY2008-2025 (balances FY2019-) |
+| share-based pay | expense (before and after tax), unrecognised cost, options outstanding | FY2007-2025 |
+| tax | current / deferred by U.S. federal, state, foreign; taxes paid; pretax income U.S. / foreign; unrecognised benefits | FY2008-2025 |
+| employees | Company and Company-operated restaurant staff at year end (10-K Item 1 text) | FY2002-2025 |
+| schedules | debt principal, lease payments and rent receivable due in years 1-5 and after | debt FY2003-, leases FY2010-, rent FY2010- |
+
+Things to know:
+
+- **Debt maturities come from the text.** The financing note states them in one sentence ("... for 2023 debt
+  balances ... (in millions): 2024–$2,192.4; ...; Thereafter-$24,439.3"), back to FY2003. The FY2023 XBRL tags are
+  shifted by a year (the year-two tag holds 2024, the after-five tag holds 2028; the $24.4bn thereafter is not
+  tagged), so `get_schedules` uses the text, and `validate` warns where tags and text disagree (FY2023 only).
+  Year 1 is often $0: McDonald's reclassifies short-term obligations as long-term, backed by its credit line.
+- **Leases.** Balances start with ASC 842 in FY2019 (earlier filings tag a zero asset and the 1 January 2019
+  opening liability, which are dropped). From FY2023 `lease_liabilities` is McDonald's own total including finance
+  leases ($2.4bn of $14.8bn in FY2025); the payment schedule is operating leases only (ASC 840 "future minimum
+  payments" before FY2019). The FY2019 10-K tags year 1 as "remainder of the fiscal year", the FY2020-21 rent
+  schedule with the axis's domain member; both are read. The FY2011 rent schedule is not tagged.
+- **Employees** are the Company's own (about 150,000 since FY2022, down from 465,000 in FY2006 as restaurants
+  were refranchised), not the two million in franchised restaurants. Until FY2005 the 10-K gives the year's
+  average, noted on the value.
+- `validate` checks that current + deferred tax equals the tax expense, the federal / state / foreign parts add up,
+  U.S. + foreign pretax income equals pretax income, each schedule adds up to its total, and the scheduled debt is
+  within 5% of the balance sheet debt (before fair value adjustments and debt costs).
+
+Metrics (`get_note_metrics`): net debt + lease liabilities and its ratio to EBITDA (3.75x in FY2025 against 2.7x
+without leases), debt due within two years, rent received / rent paid (6.4x: McDonald's is a landlord), share-based
+pay as % of revenue (0.6%) and of FCF (2.3%) and FCF after it, cash tax rate (taxes paid / pretax income: 24.7% in
+FY2025 against a book rate of 21.4%), current tax as % of the tax expense, foreign share of pretax income, and
+interest paid / interest expense.
 
 ## Business segments
 

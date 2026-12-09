@@ -59,7 +59,7 @@ def _component_rows(
     latest: dict[tuple[str, str | None, str], tuple[str, RawFact, Publication]] = {}
     for pub, facts in documents:
         for f in facts:
-            if f.dimensions or f.name not in wanted:
+            if not is_total(f) or f.name not in wanted:
                 continue
             key = (f.name, f.start, f.end)
             if key not in latest or (pub.published or "") > latest[key][0]:
@@ -110,7 +110,7 @@ def facts_table(
     rows = _component_rows(documents, concepts, fye_month)
     for pub, facts in documents:
         for f in facts:
-            if f.dimensions or f.name not in tag_index:
+            if not is_total(f) or f.name not in tag_index:
                 continue
             concept, priority = tag_index[f.name]
             months = duration_months(f.start, f.end) if f.start else None
@@ -146,6 +146,14 @@ def facts_table(
     df = df.sort_values(["concept", "_start", "end", "_priority", "filed"], ascending=[True, True, True, True, False])
     df = df.drop_duplicates(["concept", "_start", "end"], keep="first")
     return df[FACT_COLUMNS].reset_index(drop=True)
+
+
+def is_total(f: RawFact) -> bool:
+    """A company-level fact: no dimensions, or only an axis's own domain member, which by XBRL convention is the
+    same as the total (McDonald's tags its FY2020-21 rent schedule with ``PropertySubjectToOrAvailableForOperating
+    LeaseDomain``). Only standard-taxonomy domains count: a company's own "...Domain" member can be a part
+    (McDonald's ``mcd:LongtermincometaxesDomain`` is one balance sheet line of its unrecognised tax benefits)."""
+    return all(member.endswith("Domain") and member.startswith(("us-gaap:", "srt:")) for _axis, member in f.dimensions)
 
 
 def _order(concepts: dict[str, Concept], present: Iterable[str]) -> list[str]:

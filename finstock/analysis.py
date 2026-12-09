@@ -46,6 +46,11 @@ RATIOS |= {"price", "pe", "ev_ebitda", "eur_usd", "price_eur"}  # valuation (par
 PERCENT |= {"fcf_yield", "dividend_yield", "earnings_yield", "treasury_10y", "earnings_yield_spread", "total_return_1y"}
 
 
+RATIOS |= {"lease_adjusted_leverage", "rent_coverage", "interest_paid_to_expense"}  # notes (parse/notes.py)
+PERCENT |= {"cash_tax_rate", "lease_discount_rate"}
+COUNTS = {"employees"}  # shown as whole numbers, not in millions
+
+
 def is_percent(key: str) -> bool:
     return key in PERCENT or key.endswith("_pct")
 

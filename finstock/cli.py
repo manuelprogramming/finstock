@@ -11,7 +11,8 @@ import pandas as pd
 from . import analysis, api, pipeline, validate
 from .crawl import edgar
 from .crawl.http import Fetcher, FetchError
-from .parse import normalize
+from .parse import normalize, notes
+from .plugin import NOTE_STATEMENTS
 from .registry import get_plugin
 from .store import load_facts, load_guidance, load_kpis, load_prices, load_rates, load_segments
 
@@ -23,6 +24,8 @@ def _fmt_row(key: str, values: pd.Series, per_share: bool) -> list[str]:
             out.append("")
         elif analysis.is_percent(key):
             out.append(f"{v:.1%}")
+        elif key in analysis.COUNTS:
+            out.append(f"{v:,.0f}")
         elif per_share or key in analysis.RATIOS:
             out.append(f"{v:.2f}")
         else:
@@ -121,8 +124,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
     plugin = get_plugin(args.ticker)
     concepts = plugin.concepts()
     facts = load_facts(args.ticker, args.data)
-    annual = normalize.annual(facts, concepts)
-    quarterly, _ = normalize.quarterly(facts, concepts)
+    # Statement identities and year-on-year outliers apply to the statements; the notes get their own checks.
+    statements = {k: c for k, c in concepts.items() if c.statement not in NOTE_STATEMENTS}
+    annual = normalize.annual(facts, statements)
+    quarterly, _ = normalize.quarterly(facts[facts["concept"].isin(statements)], statements)
     checks = (
         validate.statement_checks(annual)
         + validate.statement_checks(quarterly)
@@ -135,6 +140,15 @@ def cmd_validate(args: argparse.Namespace) -> int:
     checks += validate.segment_checks(segments, facts)
     checks += validate.release_result_checks(kpis, facts, segments)
     checks += validate.guidance_checks(load_guidance(args.ticker, args.data))
+    note_concepts = {k: c for k, c in concepts.items() if c.statement in NOTE_STATEMENTS}
+    note_wide = normalize.annual(facts[facts["concept"].isin(note_concepts)], note_concepts)
+    is_schedule = note_wide.index.map(lambda k: concepts[k].statement == "schedule") if len(note_wide) else []
+    checks += validate.note_checks(
+        annual,
+        note_wide[~is_schedule] if len(note_wide) else note_wide,
+        note_wide[is_schedule] if len(note_wide) else note_wide,
+        notes.text_schedule(kpis),
+    )
     checks += validate.market_checks(
         load_prices(args.ticker, args.data), load_rates(args.data), facts, plugin.fiscal_year_end_month
     )
@@ -152,6 +166,26 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 1 if counts["fail"] else 0
 
 
+NOTE_TITLES = {"debt": "Debt", "leases": "Leases", "sbc": "Share-based compensation", "tax": "Income taxes"}
+
+
+def print_notes(ticker: str, labels: dict[str, str], statements: dict[str, str], args: argparse.Namespace) -> None:
+    """The 10-K notes (annual): debt, leases, share-based compensation, taxes, employees; the payment schedules by
+    year after each fiscal year end; and the metrics built on them."""
+    table = api.get_notes(ticker, "annual", args.data)
+    print("Notes to the financial statements (10-K)")
+    print_table(table, labels, args.last, {k: NOTE_TITLES.get(statements.get(k, ""), "Employees") for k in table.index})
+    sched = api.get_schedules(ticker, args.data)
+    if len(sched):
+        print("\nAmounts due by year after the fiscal year end (undiscounted)")
+        flat = sched.copy()
+        flat.index = [f"{s}:{d}" for s, d in sched.index]
+        sections = {f"{s}:{d}": notes.SCHEDULE_LABELS[s] for s, d in sched.index}
+        print_table(flat, {k: k.split(":")[1] for k in flat.index}, args.last, sections)
+    print("\nMetrics from the notes")
+    print_table(api.get_note_metrics(ticker, args.data), labels, args.last, None)
+
+
 def cmd_show(args: argparse.Namespace) -> int:
     plugin = get_plugin(args.ticker)
     labels = api.labels(args.ticker)
@@ -164,7 +198,9 @@ def cmd_show(args: argparse.Namespace) -> int:
         print_table(api.get_metrics(args.ticker, freq, args.data), labels, args.last, None)
     if args.kpis or args.results:
         kpi_facts = api.get_kpi_facts(args.ticker, args.data)
+        kpi_facts = kpi_facts[~notes.is_note_kpi(kpi_facts["kpi"])]  # 10-K text values: shown with --notes
         wide = api.get_kpis(args.ticker, freq, args.data)
+        wide = wide[~notes.is_note_kpi(wide.index.get_level_values(0))] if len(wide) else wide
         results = set(kpi_facts.loc[kpi_facts["source_table"].isin(plugin.result_tables), "kpi"])
         is_result = wide.index.get_level_values(0).isin(results) if not wide.empty else []
     if args.kpis:
@@ -178,6 +214,9 @@ def cmd_show(args: argparse.Namespace) -> int:
         else:
             ordered = plugin.kpi_labels | plugin.segment_labels | labels  # the plugin's KPI order first
             _print_blocks("Results from the releases", wide[is_result], units, ordered, args.last)
+    if args.notes:
+        print()
+        print_notes(args.ticker, labels, statements, args)
     if args.guidance:
         print()
         print_guidance(api.get_guidance_vs_actual(args.ticker, args.data), labels, args.last)
@@ -369,6 +408,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
     p.add_argument("--valuation", action="store_true", help="price, market cap, P/E, EV/EBITDA, yields")
     p.add_argument("--guidance", action="store_true", help="outlook statements against reported results")
+    p.add_argument(
+        "--notes", action="store_true", help="10-K notes: debt, leases, share-based pay, taxes, schedules by year"
+    )
     p.add_argument(
         "--results", action="store_true", help="segment revenues, margins and currency effects from the releases"
     )

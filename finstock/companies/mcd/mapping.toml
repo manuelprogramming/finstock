@@ -61,3 +61,28 @@ tags = ["mcd:OccupancyAndOtherOperatingExpenses"]
 label = "Franchised restaurants - occupancy expenses"
 statement = "income"
 tags = ["mcd:Franchisedrestaurantsoccupancyexpenses", "us-gaap:FranchiseCosts"]
+
+# --- Notes ---------------------------------------------------------------------------------------------------------
+[concepts.lease_liabilities]
+# From 2023 McDonald's tags the total of its lease liabilities with its own element (operating and finance leases;
+# finance leases are small and only tagged from 2023).
+tags = ["mcd:LeaseLiability", "us-gaap:OperatingLeaseLiability"]
+
+[concepts.right_of_use_assets]
+tags = ["mcd:LeaseRightOfUseAssetNet", "us-gaap:OperatingLeaseRightOfUseAsset"]
+
+[concepts.lease_payments]
+tags = ["mcd:PaymentsOfLeaseLiabilities", "us-gaap:PaymentsOfLeaseLiabilities"]
+
+[concepts.debt_fair_value]
+tags = ["us-gaap:LongTermDebtFairValue", "mcd:LongTermDebtAtFairValue"]
+
+[concepts.rent_expense]
+label = "Rent expense (as lessee)"
+statement = "leases"
+tags = ["mcd:RentExpense", "us-gaap:OperatingLeaseExpense"]
+
+[concepts.rental_income]
+label = "Rental income from franchisees"
+statement = "leases"
+tags = ["mcd:RentalIncome"]
