@@ -6,6 +6,7 @@
 >>> api.get_metrics("MCD")
 >>> api.get_kpis("MCD")                   # comparable sales, systemwide sales, restaurant counts by segment
 >>> api.get_segments("MCD")               # revenue, operating income, capex, ... per business segment
+>>> api.get_guidance_vs_actual("MCD")     # outlook statements (capex, tax rate, margin, ...) against results
 >>> api.get_valuation("MCD")              # price, market cap, P/E, EV/EBITDA, yields (needs `finstock market`)
 """
 
@@ -16,14 +17,17 @@ from pathlib import Path
 import pandas as pd
 
 from . import analysis
+from .parse import guidance as guidance_tables
 from .parse import kpis as kpi_tables
 from .parse import market, normalize
 from .registry import get_plugin, tickers
-from .store import load_facts, load_kpis, load_prices, load_rates, load_segments
+from .store import load_facts, load_guidance, load_kpis, load_prices, load_rates, load_segments
 
 __all__ = [
     "get_facts",
     "get_financials",
+    "get_guidance",
+    "get_guidance_vs_actual",
     "get_kpis",
     "get_kpi_facts",
     "get_metrics",
@@ -105,6 +109,23 @@ def get_segments(ticker: str, freq: str = "annual", root: str | Path | None = No
     return pd.concat([wide, margin])
 
 
+def get_guidance(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Every guidance statement: item, target fiscal year, low/high (fractions, currency units or counts; NaN for an
+    open end), qualifier ("about", "range", "greater than", ...), the sentence and the report it came from."""
+    return load_guidance(ticker, root)
+
+
+def get_guidance_vs_actual(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Per guidance item and year: the first and latest guidance, revisions, the reported value and whether it fell
+    within the latest / first range ("within", "above", "below"; empty until reported)."""
+    guidance = load_guidance(ticker, root)
+    if guidance.empty:
+        return pd.DataFrame()
+    kpis = kpi_tables.wide(load_kpis(ticker, root), "annual")
+    actual = guidance_tables.actuals(get_financials(ticker, "annual", root), get_metrics(ticker, "annual", root), kpis)
+    return guidance_tables.compare(guidance, actual)
+
+
 def get_prices(ticker: str, source: str = "tiingo", root: str | Path | None = None) -> pd.DataFrame:
     """Daily prices: date index; close as traded, adj_close (splits and dividends), dividend, split, volume."""
     prices = load_prices(ticker, root)
@@ -145,6 +166,7 @@ def labels(ticker: str) -> dict[str, str]:
         | analysis.METRIC_LABELS
         | plugin.extra_labels
         | market.VALUATION_LABELS
+        | guidance_tables.GUIDANCE_LABELS
     )
     # KPI keys that are also statement concepts ("revenue" read from a release) keep the statement label.
     return out | {k: v for k, v in (plugin.kpi_labels | plugin.segment_labels).items() if k not in out}

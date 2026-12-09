@@ -101,6 +101,13 @@ class CompanyPlugin:
         could not be read. Release formats differ per company; default: none."""
         return [], []
 
+    guidance_kinds: frozenset[str] = frozenset()  # publication kinds that extract_guidance reads
+
+    def extract_guidance(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+        """Guidance statements from one release (rows from ``parse.guidance.guidance_row``) and notes on what could
+        not be read; default: none."""
+        return [], []
+
     def extra_metrics(self, wide):  # noqa: ANN001 - pandas DataFrame, kept import-free here
         """Company-specific derived rows (e.g. restaurant margins); default: none."""
         return None

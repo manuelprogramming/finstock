@@ -452,3 +452,38 @@ def _dividend_checks(tiingo: pd.DataFrame, facts: pd.DataFrame, fye_month: int) 
             )
         )
     return out
+
+
+GUIDANCE_RANGES = {  # plausible values per guidance item (fractions, currency units, counts)
+    "tax_rate": (0.0, 0.5),
+    "operating_margin": (0.0, 1.0),
+    "fcf_conversion": (0.0, 2.0),
+    "sga_pct_systemwide": (0.0, 0.2),
+    "unit_growth_contribution": (0.0, 0.2),
+    "sga_growth_cc": (-0.5, 0.5),
+    "interest_expense_growth": (-0.5, 1.0),
+    "capex": (0.0, 1e12),
+    "net_restaurant_additions": (-1e5, 1e5),
+    "restaurant_openings": (0.0, 1e5),
+}
+
+
+def guidance_checks(guidance: pd.DataFrame) -> list[Check]:
+    """Each guidance statement reads as a sensible range (low <= high, plausible values), and refers to the report's
+    own year or the next."""
+    out: list[Check] = []
+    for _, row in guidance.iterrows():
+        name = f"guidance reads as a range ({row['item'].replace('_', ' ')})"
+        lo, hi = GUIDANCE_RANGES.get(row["item"], (-math.inf, math.inf))
+        values = [v for v in (row["low"], row["high"]) if not pd.isna(v)]
+        year = int(str(row["report_end"])[:4])
+        problems = []
+        if len(values) == 2 and values[0] > values[1]:
+            problems.append("low above high")
+        if any(not lo <= v <= hi for v in values):
+            problems.append(f"outside [{lo:g}, {hi:g}]")
+        if not year <= int(row["fy"]) <= year + 1:
+            problems.append(f"target year {int(row['fy'])} from a {year} report")
+        detail = "; ".join(problems) if problems else f"{row['qualifier']} {values} ({row['report_end']})"
+        out.append(Check(name, f"FY{int(row['fy'])}", "fail" if problems else "ok", detail))
+    return out

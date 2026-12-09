@@ -1,0 +1,134 @@
+"""Guidance from the Outlook section of the supplements, and how it compares with reported results."""
+
+import math
+
+import pandas as pd
+import pytest
+from test_kpis import doc, pub
+
+from finstock import validate
+from finstock.companies.mcd import guidance as mcd
+from finstock.parse import guidance as g
+
+OUTLOOK_Q4 = doc(
+    "<p>Outlook</p>",  # an earlier mention, e.g. in a table of contents
+    "<p>Some other section</p>",
+    "<p>Outlook</p>",
+    "<p>While the Company does not provide specific guidance on earnings per share, the following information is "
+    "provided to assist in forecasting the Company's future results.</p>",
+    "<p>•The Company expects 2025 capital expenditures to be between $3.0 and $3.2 billion, with the majority "
+    "directed towards new restaurant unit expansion.</p>",
+    "<p>•The Company expects the effective income tax rate for the full year 2025 to be between 20% and 22%. "
+    "Some volatility may result in a quarterly tax rate outside of this range.</p>",
+    "<p>•The Company expects 2025 operating margin percent to be in the mid-to-high 40% range.</p>",
+    "<p>•The Company expects to achieve a free cash flow conversion rate in the low-to-mid 80% range.</p>",
+    "<p>•The Company expects full year 2025 selling, general and administrative expenses of about 2.2% of "
+    "Systemwide sales.</p>",
+    "<p>•Based on current interest and foreign currency exchange rates, the Company expects interest expense for "
+    "the full year 2025 to decrease about 1% to 3%.</p>",
+    "<p>•The Company expects net restaurant unit expansion will contribute slightly over 2% to 2025 Systemwide sales "
+    "growth, in constant currencies.</p>",
+    "<p>Globally, the Company expects to open approximately 2,200 restaurants.</p>",
+    "<p>•The Company expects the effective income tax rate for the fourth quarter to be about 21%.</p>",
+    "<p>Restaurant Information</p>",
+    "<p>The Company expects capital expenditures for 2030 to be $9.9 billion.</p>",  # after the section
+)
+
+
+def test_parse_range():
+    assert g.parse_range("to be between $2.2 and $2.4 billion", "usd") == (2.2e9, 2.4e9, "range")
+    assert g.parse_range("to be approximately $2.4 billion", "usd") == (2.4e9, 2.4e9, "approximately")
+    assert g.parse_range("to be in the 31%-33% range", "pure") == (0.31, 0.33, "range")
+    assert g.parse_range("to be at the high end of the existing 31%-33% range", "pure") == (0.33, 0.33, "high end")
+    assert g.parse_range("in the low-to-mid 40% range", "pure") == (0.40, 0.46, "low-to-mid")
+    assert g.parse_range("in the mid 40% range", "pure") == (0.44, 0.46, "mid")
+    assert g.parse_range("to decrease about 1-2% in constant currencies", "pure") == (-0.02, -0.01, "range")
+    assert g.parse_range("to decrease about 4% in constant currencies", "pure") == (-0.04, -0.04, "about")
+    assert g.parse_range("to be relatively flat in constant currencies", "pure") == (0.0, 0.0, "flat")
+    assert g.parse_range("to increase slightly compared with 2009", "pure") == (0.0, 0.02, "slightly")
+    assert g.parse_range("to add 1.5 to 2 percentage points to growth", "pure") == (0.015, 0.02, "range")
+    low, high, qualifier = g.parse_range("a free cash flow conversion rate greater than 90%", "pure")
+    assert (low, qualifier) == (0.9, "greater than") and math.isnan(high)
+    assert g.parse_range("net additions of between 1,200 - 1,300 traditional restaurants", "count") == (
+        1200,
+        1300,
+        "range",
+    )
+    assert g.parse_range("no figure here", "pure") is None
+
+
+def test_outlook_section():
+    rows, notes = mcd.extract(pub("2024-12-31"), OUTLOOK_Q4)
+    assert notes == []
+    got = {r["item"]: (r["fy"], r["low"], r["high"]) for r in rows}
+    assert got["capex"] == (2025, 3.0e9, 3.2e9)
+    assert got["tax_rate"] == (2025, 0.20, 0.22)  # not the fourth-quarter rate
+    assert got["operating_margin"] == (2025, 0.44, 0.49)
+    assert got["fcf_conversion"] == (2025, 0.80, 0.86)  # no year in the sentence: a Q4 report speaks of the next
+    assert got["sga_pct_systemwide"] == (2025, 0.022, 0.022)
+    assert got["interest_expense_growth"] == (2025, -0.03, -0.01)
+    assert got["unit_growth_contribution"][:2] == (2025, 0.02) and math.isnan(got["unit_growth_contribution"][2])
+    assert got["restaurant_openings"] == (2025, 2200, 2200)
+    assert len(rows) == 8  # nothing from after the section
+
+
+def test_year_from_the_section_not_the_introduction():
+    content = doc(
+        "<p>Outlook</p>",
+        "<p>The Company expects many of the challenges faced in 2013 to persist in 2014.</p>",
+        "<p>The Company expects net additions of between 1,000-1,100 restaurants.</p>",
+        "<p>Cautionary Statement</p>",
+    )
+    rows, _ = mcd.extract(pub("2014-03-31"), content)
+    assert [(r["item"], r["fy"]) for r in rows] == [("net_restaurant_additions", 2014)]
+
+
+def test_compare_with_actuals():
+    p1, p2 = pub("2023-12-31", url="https://x/q4.htm"), pub("2024-06-30", url="https://x/q2.htm")
+    rows = [
+        g.guidance_row(p1, "capex", 2024, (2.5e9, 2.7e9, "range"), "usd", "a"),
+        g.guidance_row(p2, "capex", 2024, (2.6e9, 2.8e9, "range"), "usd", "b"),
+        g.guidance_row(p1, "tax_rate", 2024, (0.20, 0.22, "range"), "pure", "c"),
+        g.guidance_row(p1, "operating_margin", 2024, (0.45, 0.45, "about"), "pure", "d"),
+        g.guidance_row(p1, "fcf_conversion", 2024, (0.9, math.nan, "greater than"), "pure", "e"),
+    ]
+    table = g.guidance_table(rows)
+    actual = pd.DataFrame(
+        {2024: [2.775e9, 0.23, 0.454, 0.81]}, index=["capex", "tax_rate", "operating_margin", "fcf_conversion"]
+    )
+    out = g.compare(table, actual).set_index("item")
+    assert out.loc["capex", "revisions"] == 1 and out.loc["capex", "statements"] == 2
+    assert (out.loc["capex", "vs_first"], out.loc["capex", "vs_latest"]) == ("above", "within")
+    assert out.loc["tax_rate", "vs_latest"] == "above"
+    assert out.loc["operating_margin", "vs_latest"] == "within"  # "about 45%": within half a point
+    assert out.loc["fcf_conversion", "vs_latest"] == "below"
+
+
+def test_actuals_from_statements():
+    annual = pd.DataFrame(
+        {"FY2023": [2.357e9, 1.0e9, 2.8e9, 1e10], "FY2024": [2.775e9, 1.1e9, 2.9e9, 1e10]},
+        index=["capex", "interest_expense", "sga", "company_operated_sales"],
+    )
+    metrics = pd.DataFrame({"FY2023": [0.2], "FY2024": [0.21]}, index=["tax_rate"])
+    kpis = pd.DataFrame(
+        {"FY2023": [1.2e11, 41800], "FY2024": [1.2e11, 43400]},
+        index=pd.MultiIndex.from_tuples([("franchised_sales", "total"), ("restaurants", "total")]),
+    )
+    out = g.actuals(annual, metrics, kpis)
+    assert out.loc["capex", 2024] == 2.775e9
+    assert out.loc["interest_expense_growth", 2024] == pytest.approx(0.1)
+    assert out.loc["sga_pct_systemwide", 2024] == pytest.approx(2.9e9 / 1.3e11)
+    assert out.loc["net_restaurant_additions", 2024] == 1600
+
+
+def test_guidance_checks():
+    p = pub("2024-12-31")
+    table = g.guidance_table(
+        [
+            g.guidance_row(p, "tax_rate", 2025, (0.20, 0.22, "range"), "pure", "ok"),
+            g.guidance_row(p, "operating_margin", 2025, (0.49, 0.44, "range"), "pure", "reversed"),
+            g.guidance_row(p, "capex", 2031, (3e9, 3e9, "about"), "usd", "far year"),
+        ]
+    )
+    status = {c.name.split("(")[1].rstrip(")"): c.status for c in validate.guidance_checks(table)}
+    assert status == {"tax rate": "ok", "operating margin": "fail", "capex": "fail"}

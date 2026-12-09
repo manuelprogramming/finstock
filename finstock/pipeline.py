@@ -17,6 +17,7 @@ from .crawl.irsite import classify
 from .crawl.irsite import period_end as period_from_name
 from .models import Publication, PublicationRef
 from .parse import market
+from .parse.guidance import guidance_table
 from .parse.ixbrl import IxbrlError, parse_xbrl
 from .parse.kpis import kpi_table
 from .parse.normalize import facts_table, segment_facts_table
@@ -27,6 +28,7 @@ from .store import (
     load_rates,
     market_dir,
     save_facts,
+    save_guidance,
     save_kpis,
     save_prices,
     save_rates,
@@ -150,6 +152,9 @@ class ExtractReport:
     kpi_documents: int = 0
     kpis: int = 0
     kpi_skipped: list[str] = field(default_factory=list)
+    guidance_documents: int = 0
+    guidance: int = 0
+    guidance_skipped: list[str] = field(default_factory=list)
 
 
 def _folder(url: str) -> str:
@@ -195,6 +200,16 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
         kpis = kpi_table(rows)
         report.kpis = len(kpis)
         save_kpis(plugin.ticker, kpis, root)
+    if plugin.guidance_kinds:
+        rows = []
+        for pub in archive.publications(set(plugin.guidance_kinds)):
+            found, skipped = plugin.extract_guidance(pub, archive.read(pub))
+            rows += found
+            report.guidance_skipped += skipped
+            report.guidance_documents += bool(found)
+        guidance = guidance_table(rows)
+        report.guidance = len(guidance)
+        save_guidance(plugin.ticker, guidance, root)
     return table, report
 
 

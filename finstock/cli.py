@@ -13,7 +13,7 @@ from .crawl import edgar
 from .crawl.http import Fetcher, FetchError
 from .parse import normalize
 from .registry import get_plugin
-from .store import load_facts, load_kpis, load_prices, load_rates, load_segments
+from .store import load_facts, load_guidance, load_kpis, load_prices, load_rates, load_segments
 
 
 def _fmt_row(key: str, values: pd.Series, per_share: bool) -> list[str]:
@@ -97,6 +97,10 @@ def cmd_extract(args: argparse.Namespace) -> int:
         print(f"read {rep.kpi_documents} release supplements -> {rep.kpis} operating KPIs")
     for s in rep.kpi_skipped:
         print(f"skipped {s}")
+    if rep.guidance_documents or rep.guidance_skipped:
+        print(f"read {rep.guidance_documents} outlook sections -> {rep.guidance} guidance statements")
+    for s in rep.guidance_skipped:
+        print(f"skipped {s}")
     old = [s for s in rep.skipped if s.endswith("not an inline XBRL document")]
     if old:
         first, last = old[0].split()[1].rstrip(":"), old[-1].split()[1].rstrip(":")
@@ -127,6 +131,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     segments = load_segments(args.ticker, args.data)
     checks += validate.segment_checks(segments, facts)
     checks += validate.release_result_checks(kpis, facts, segments)
+    checks += validate.guidance_checks(load_guidance(args.ticker, args.data))
     checks += validate.market_checks(
         load_prices(args.ticker, args.data), load_rates(args.data), facts, plugin.fiscal_year_end_month
     )
@@ -170,6 +175,9 @@ def cmd_show(args: argparse.Namespace) -> int:
         else:
             ordered = plugin.kpi_labels | plugin.segment_labels | labels  # the plugin's KPI order first
             _print_blocks("Results from the releases", wide[is_result], units, ordered, args.last)
+    if args.guidance:
+        print()
+        print_guidance(api.get_guidance_vs_actual(args.ticker, args.data), labels, args.last)
     if args.valuation:
         print()
         valuation = api.get_valuation(args.ticker, freq, args.data)
@@ -181,6 +189,52 @@ def cmd_show(args: argparse.Namespace) -> int:
         print()
         print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
     return 0
+
+
+def _fmt_range(low: float, high: float, unit: str) -> str:
+    def one(v: float) -> str:
+        if unit == "usd":
+            return f"${v / 1e9:,.2f}bn" if abs(v) >= 1e9 else f"${v / 1e6:,.0f}m"
+        if unit == "pure":
+            return f"{v:.1%}"
+        return f"{v:,.0f}"
+
+    if pd.isna(low) and pd.isna(high):
+        return ""
+    if pd.isna(high):
+        return f">= {one(low)}"
+    if pd.isna(low):
+        return f"<= {one(high)}"
+    return one(low) if low == high else f"{one(low)} to {one(high)}"
+
+
+def print_guidance(table: pd.DataFrame, labels: dict[str, str], last: int) -> None:
+    """Guidance against results: per item, the first and latest guidance for each year and the reported value."""
+    if table.empty:
+        print("no guidance extracted (run `finstock extract`; not every company plugin reads it)")
+        return
+    header = ["Guidance", "FY", "first", "latest", "revised", "actual", "result"]
+    rows = []
+    for item, group in table.groupby("item", sort=False):
+        group = group.tail(last) if last else group
+        rows.append([f"[{labels.get(item, item)}]"] + [""] * (len(header) - 1))
+        for r in group.itertuples():
+            actual = "" if pd.isna(r.actual) else _fmt_range(r.actual, r.actual, r.unit)
+            rows.append(
+                [
+                    "",
+                    str(r.fy),
+                    _fmt_range(r.first_low, r.first_high, r.unit),
+                    _fmt_range(r.latest_low, r.latest_high, r.unit),
+                    f"{r.revisions}x" if r.revisions else "",
+                    actual,
+                    r.vs_latest,
+                ]
+            )
+    widths = [max(len(r[i]) for r in rows + [header]) for i in range(len(header))]
+    print("  ".join(h.ljust(widths[i]) if i in (0, 6) else h.rjust(widths[i]) for i, h in enumerate(header)))
+    for r in rows:
+        print("  ".join(c.ljust(widths[i]) if i in (0, 6) else c.rjust(widths[i]) for i, c in enumerate(r)))
 
 
 def print_segments(wide: pd.DataFrame, labels: dict[str, str], args: argparse.Namespace) -> None:
@@ -294,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--countries", action="store_true", help="with --kpis: restaurant counts by country too")
     p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
     p.add_argument("--valuation", action="store_true", help="price, market cap, P/E, EV/EBITDA, yields")
+    p.add_argument("--guidance", action="store_true", help="outlook statements against reported results")
     p.add_argument(
         "--results", action="store_true", help="segment revenues, margins and currency effects from the releases"
     )

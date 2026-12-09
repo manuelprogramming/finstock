@@ -22,6 +22,7 @@ uv run finstock show MCD --metrics             # annual statements + metrics (ad
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
 uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
 uv run finstock show MCD --quarterly --results # release tables: revenues, margins, currency effects by segment
+uv run finstock show MCD --guidance            # outlook (capex, tax rate, margin, ...) against reported results
 export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
 uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
 uv run finstock prices-import MCD ~/Downloads/mcd_us_d.csv   # Stooq CSV downloaded by hand, to cross-check prices
@@ -41,6 +42,8 @@ api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sa
 api.get_kpi_facts("MCD")  # every KPI value with its source document and filing date
 api.get_segments("MCD")  # (concept, segment) x year: revenue, operating income and margin, capex, assets, ...
 api.get_segment_facts("MCD")  # every segment value with its source filing
+api.get_guidance("MCD")  # every outlook statement: item, target year, low/high, the sentence and its report
+api.get_guidance_vs_actual("MCD")  # first and latest guidance per item and year, revisions, actual, within/above/below
 api.get_valuation("MCD")  # price, market cap, EV, P/E, EV/EBITDA, yields vs the 10-year Treasury, EUR figures
 api.get_prices("MCD")  # daily close, adjusted close, dividends, splits (Tiingo)
 api.get_rates()  # daily treasury_3m/2y/10y/30y, euro_aaa_10y, eur_usd
@@ -178,6 +181,52 @@ same change.
 
 Other companies: implement `CompanyPlugin.extract_kpis` (and set `kpi_kinds`) with the helpers in
 `parse/tables.py` and `parse/kpis.py`; release layouts differ too much for one generic reader.
+
+## Guidance
+
+The quarterly supplements end with an "Outlook" section: bullets in stable wording such as "The Company expects
+2025 capital expenditures to be between $3.0 and $3.2 billion". `extract` reads them into `guidance.csv`, one row per
+report and item, so every revision during the year stays visible. Each row has the target year, a low and a high
+(percentages as fractions, money in dollars, restaurant counts as numbers), the qualifier and the sentence itself.
+The figures are read like this:
+
+| Wording | low .. high |
+|---|---|
+| "between $2.2 and $2.4 billion", "31%-33%", "1.5 to 2 percentage points" | 2.2bn .. 2.4bn, 31% .. 33% |
+| "about / approximately / nearly 45%" | 45% .. 45% (counts as met within ½ point, 2.5% for dollars, 5% for counts) |
+| "greater than / more than / over 90%" | 90% .. open |
+| "in the low-to-mid 40% range", "mid-to-high", "the 90% range" | 40% .. 46%, 44% .. 49%, 90% .. 99% |
+| "relatively flat", "increase slightly" | 0 .. 0, 0 .. 2% |
+| "decrease about 1% to 3%" | -3% .. -1% |
+| "at the high end of the existing 31%-33% range" | 33% .. 33% |
+
+The year comes from the sentence ("full year 2025"), else from the section ("2020 Outlook", "future results for
+2021"), else from the report: a fourth-quarter report speaks about the next year, the others about the current one.
+Statements about part of a year ("tax rate for the fourth quarter") and adjusted figures ("Excluding restructuring
+charges, ...") are left out.
+
+For MCD that is 437 statements from 62 supplements, 2009 Q4 to today (earlier Outlook pages run into the balance
+sheet and are skipped; 2015 Q1, Q3 and 2016 Q4 have no figures). Items and the results they are compared with:
+
+| Item | Reported value |
+|---|---|
+| capex, tax rate, operating margin, FCF conversion | the 10-K (`capex`, metrics `tax_rate`, `operating_margin`, `fcf_conversion`) |
+| SG&A growth in constant currencies (2010-2021) | the release KPI `sga_growth_cc` |
+| SG&A as % of systemwide sales (2021-) | SG&A / (franchised sales + company-operated sales) |
+| interest expense growth | interest expense over the prior year |
+| net restaurant additions (2010-2018) | change in total restaurants |
+| restaurant openings, net unit growth contribution | none (not reported as such); kept for the record |
+
+`show --guidance` and `api.get_guidance_vs_actual` list the first and latest guidance per item and year, how often it
+changed and whether the result fell within the latest range. Over the 83 item-years reported so far, 43 results were
+within the latest guidance and 32 within the first. The tax rate (13 of 16), operating margin (5 of 5) and SG&A
+as % of sales (5 of 5) land in range. Capex rarely does (1 of 16): it is guided as a point ("approximately $2.4
+billion") and misses by more than 2.5% in either direction. Net additions mostly fell short (6 of 9). `validate`
+checks that each statement reads as a plausible range for a year the report could be speaking about; it caught an
+early version taking the year from an introduction ("challenges faced in 2013 to persist in 2014").
+
+Other companies: implement `CompanyPlugin.extract_guidance` (and set `guidance_kinds`), picking the sentences and
+their year, and use `parse.guidance.parse_range` for the figures.
 
 ## Business segments
 

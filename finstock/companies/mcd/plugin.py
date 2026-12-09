@@ -11,7 +11,7 @@ from ...crawl.irsite import IrSite, LinkRule
 from ...models import Publication
 from ...plugin import CompanyPlugin
 from ...registry import register
-from . import kpis
+from . import guidance, kpis
 
 IR_BASE = "https://corporate.mcdonalds.com/corpmcd/investors"
 
@@ -81,6 +81,13 @@ class McDonalds(CompanyPlugin):
             if re.fullmatch(pattern, member):
                 return key
         return None
+
+    guidance_kinds = frozenset({"supplement"})
+
+    def extract_guidance(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+        if "2.02" not in pub.title:
+            return [], []
+        return guidance.extract(pub, content)
 
     def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         if "2.02" not in pub.title:  # supplements to investor-day releases (item 7.01) have other tables

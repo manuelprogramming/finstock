@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .parse.guidance import GUIDANCE_COLUMNS
 from .parse.kpis import KPI_COLUMNS
 from .parse.market import PRICE_COLUMNS, RATE_COLUMNS
 from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS
@@ -127,3 +128,24 @@ def load_rates(root: str | Path | None = None) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame(columns=RATE_COLUMNS)
     return pd.read_csv(path, dtype={"date": str, "series": str, "source": str})[RATE_COLUMNS]
+
+
+def guidance_path(ticker: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / "guidance.csv"
+
+
+def save_guidance(ticker: str, guidance: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = guidance_path(ticker, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    guidance.to_csv(path, index=False)
+    return path
+
+
+def load_guidance(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Every guidance statement; empty if the plugin reads none or ``extract`` has not run since it was added."""
+    path = guidance_path(ticker, root)
+    if not path.exists():
+        return pd.DataFrame(columns=GUIDANCE_COLUMNS)
+    df = pd.read_csv(path, dtype={"report_end": str, "filed": str, "qualifier": str})
+    df["qualifier"] = df["qualifier"].fillna("")
+    return df[GUIDANCE_COLUMNS]
