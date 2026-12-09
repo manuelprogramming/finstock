@@ -103,7 +103,11 @@ Extraction rules worth knowing:
   figures replace the originals.
 - Quarterly flows not reported directly (fourth quarter, most cash-flow quarters) are year-to-date differences.
   If a directly reported quarter comes from an older filing than the year-to-date values, the derived value wins;
-  this keeps restated years consistent (McDonald's restated 2019 revenues in 2020).
+  this keeps restated years consistent (McDonald's restated 2019 revenues in 2020). A small revision a company
+  makes without restating the quarter stays visible as a `Q1+Q2+Q3 = 9M YTD` warning: in 2026 McDonald's filed
+  Q1 capex of $682M, but its Q2 10-Q (six months $1,516M less Q2 $831M) implies $685M, and its Q3 10-Q implies a
+  first half of $1,517M, so the filed quarters sum to $2,397M against nine months of $2,401M. Investing cash
+  flow moves by the same amounts.
 - Filing errors are repaired and noted in `facts.csv` (`note` column): McDonald's tags its share counts in millions
   without a scale (716.4 instead of 716,400,000); SEC's own dataset carries the same error.
 - If a company reports only the parts of a line item, a mapping can declare `components` that add up to it
@@ -151,8 +155,9 @@ restaurants, franchise types add up, and systemwide sales growth matches franchi
 company-operated sales (10-K/10-Q) within a point. All pass. The 19 warnings are restatements, all real:
 McDonald's restated its 2017 comparable sales when it changed how it treats hyperinflationary markets (2018), its
 2021 restaurant counts, and some 2010 country counts. Restaurants opened less closed match the change in the
-restaurant count in 14 of the 16 years with counts. The two warnings are FY2020 (334 against +503) and FY2025 (off by
-one restaurant).
+restaurant count in 14 of the 16 years with counts. The two warnings are FY2025 (off by one restaurant) and FY2020: the
+10-K says 977 restaurants opened and 643 closed (+334), while its own year-end counts go from 38,695 to 39,198
+(+503). The 2021 10-K repeats both figures unchanged and no filing explains the 169.
 
 ### Segment results from the releases
 
