@@ -57,7 +57,7 @@ class McDonalds(CompanyPlugin):
 
     # Comparable sales, systemwide sales, franchised sales and restaurant counts from the quarterly supplement
     # (8-K item 2.02, exhibit 99.2); see kpis.py.
-    kpi_kinds = frozenset({"supplement"})
+    kpi_kinds = frozenset({"supplement", "10-K"})  # 10-K: restaurants opened and closed
     kpi_labels = kpis.KPI_LABELS
     result_tables = frozenset(kpis.RESULT_SECTIONS)
     segment_labels = kpis.SEGMENT_LABELS
@@ -90,9 +90,14 @@ class McDonalds(CompanyPlugin):
         return guidance.extract(pub, content)
 
     def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+        if pub.kind == "10-K":
+            return kpis.openings(pub, content, self.fiscal_year_end_month), []
         if "2.02" not in pub.title:  # supplements to investor-day releases (item 7.01) have other tables
             return [], []
-        return kpis.extract(pub, content, self.fiscal_year_end_month)
+        rows, skipped = kpis.extract(pub, content, self.fiscal_year_end_month)
+        if not any(r["kpi"] == "sga_growth_cc" and r["segment"] == "total" and r["months"] == 12 for r in rows):
+            rows += kpis.sga_text(pub, content, self.fiscal_year_end_month)  # e.g. FY2011: only in the text
+        return rows, skipped
 
     extra_labels = {
         "franchised_margin": "Franchised margin",

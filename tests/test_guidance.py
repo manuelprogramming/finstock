@@ -132,3 +132,98 @@ def test_guidance_checks():
     )
     status = {c.name.split("(")[1].rstrip(")"): c.status for c in validate.guidance_checks(table)}
     assert status == {"tax rate": "ok", "operating margin": "fail", "capex": "fail"}
+
+
+def test_openings_from_the_10k():
+    from finstock.companies.mcd import kpis
+
+    content = doc(
+        "<p>In 2014, the Company opened 1,298 traditional restaurants and 18 satellite restaurants (small, "
+        "limited-menu restaurants for which the land and building are generally leased), and closed 317 traditional "
+        "restaurants and 170 satellite restaurants. In 2013, the Company opened 1,393 traditional restaurants and 45 "
+        "satellite restaurants and closed 295 traditional restaurants and 194 satellite restaurants.</p>",
+        "<p>In 2018, the Company opened 1,081 restaurants and closed 467 restaurants.</p>",
+    )
+    p = pub("2014-12-31")
+    rows = {(r["kpi"], r["fy"]): r["value"] for r in kpis.openings(p, content)}
+    assert rows[("restaurant_openings", 2014)] == 1316
+    assert rows[("restaurant_closings", 2014)] == 487
+    assert rows[("restaurant_openings", 2013)] == 1438
+    assert rows[("restaurant_openings", 2018)] == 1081
+
+
+def test_sga_growth_from_the_text():
+    from finstock.companies.mcd import kpis
+
+    def growth(text: str, end: str = "2011-12-31") -> float | None:
+        rows = kpis.sga_text(pub(end), doc(f"<p>{text}</p>"))
+        return rows[0]["value"] if rows else None
+
+    q_and_year = (
+        "Selling, general &amp; administrative expenses decreased 1% (1% in constant currencies) for the quarter"
+    )
+    assert growth(q_and_year + " and increased 3% (flat in constant currencies) for the year.") == 0.0
+    assert growth(q_and_year + " and decreased 5% (2% in constant currencies) for the year.") == -0.02
+    assert (
+        growth(
+            "Selling, general and administrative expenses increased 1% (decreased 3% in constant currencies) "
+            "for the year."
+        )
+        == -0.03
+    )
+    assert (
+        growth(
+            "Selling, general and administrative expenses increased $41 million, or 1% (1% in constant "
+            "currencies) for the year."
+        )
+        == 0.01
+    )
+    assert growth(q_and_year + " and increased 3% (flat in constant currencies) for the year.", "2011-09-30") is None
+
+
+def test_openings_and_unit_growth_actuals():
+    kpis = pd.DataFrame(
+        {"FY2024": [1.2e11, 43400, 2116, 0.02, -0.001]},
+        index=pd.MultiIndex.from_tuples(
+            [
+                ("franchised_sales", "total"),
+                ("restaurants", "total"),
+                ("restaurant_openings", "total"),
+                ("systemwide_sales_growth_cc", "total"),
+                ("comparable_sales", "total"),
+            ]
+        ),
+    )
+    out = g.actuals(pd.DataFrame(), pd.DataFrame(), kpis)
+    assert out.loc["restaurant_openings", 2024] == 2116
+    assert out.loc["unit_growth_contribution", 2024] == pytest.approx(0.021)
+    # derived from whole-percent growth: a point away still counts as within
+    guidance = g.guidance_table(
+        [g.guidance_row(pub("2023-12-31"), "unit_growth_contribution", 2024, (0.03, 0.03, "about"), "pure", "x")]
+    )
+    assert g.compare(guidance, out).loc[0, "vs_latest"] == "within"
+
+
+def test_openings_less_closings_check():
+    def kpi(name: str, value: float, end: str, months: float | None) -> dict:
+        return {
+            "kpi": name,
+            "segment": "total",
+            "value": value,
+            "end": end,
+            "months": months,
+            "filed": end,
+            "url": "u",
+            "note": "",
+        }
+
+    kpis = pd.DataFrame(
+        [
+            kpi("restaurants", 36258, "2013-12-31", None),
+            kpi("restaurants", 36258 + 829, "2014-12-31", None),
+            kpi("restaurant_openings", 1316, "2014-12-31", 12),
+            kpi("restaurant_closings", 487, "2014-12-31", 12),
+        ]
+    )
+    (check,) = validate._openings_checks(kpis)
+    assert check.status == "ok"

@@ -94,7 +94,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
     table, rep = pipeline.extract(args.ticker, args.data)
     print(f"parsed {rep.documents} documents -> {rep.facts} facts, {rep.segment_facts} business-segment facts")
     if rep.kpi_documents or rep.kpi_skipped:
-        print(f"read {rep.kpi_documents} release supplements -> {rep.kpis} operating KPIs")
+        print(f"read {rep.kpi_documents} documents -> {rep.kpis} operating KPIs")
     for s in rep.kpi_skipped:
         print(f"skipped {s}")
     if rep.guidance_documents or rep.guidance_skipped:

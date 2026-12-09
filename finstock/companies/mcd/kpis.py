@@ -30,9 +30,11 @@ the whole company.
 
 from __future__ import annotations
 
+import calendar
 import re
 
 from ...models import Publication
+from ...parse.guidance import paragraphs
 from ...parse.kpis import kpi_row, year_before
 from ...parse.tables import Row, Table, tables
 
@@ -92,6 +94,8 @@ KPI_LABELS = {  # also the display order
     "restaurants": "Restaurants",
     **{f"restaurants_{key}": f"Restaurants ({key.replace('_', ' ')})" for key, _ in OWNERSHIP},
     "countries": "Countries",
+    "restaurant_openings": "Restaurants opened",
+    "restaurant_closings": "Restaurants closed",
     "revenue": "Revenues",
     "restaurant_revenues": "Franchised revenues + company-operated sales",
     "franchised_revenues": "Franchised revenues",
@@ -506,3 +510,75 @@ def extract(pub: Publication, content: bytes, fye_month: int = 12) -> tuple[list
         else:
             reader.restaurants(table, by_type=name == "restaurants_by_type")
     return [r for r in reader.rows if r is not None], reader.skipped
+
+
+_OPENED = re.compile(r"In (\d{4}),? (?:the Company|we) opened (.+?),? and closed (.+?)(?:\.(?:\s|$)|;)", re.IGNORECASE)
+_COUNT = re.compile(r"([\d,]+) (?:traditional |satellite |new )?(?:McDonald.s )?restaurants", re.IGNORECASE)
+
+
+def openings(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict]:
+    """Restaurants opened and closed per year from the 10-K's restaurant development text ("In 2014, the Company
+    opened 1,298 traditional restaurants and 18 satellite restaurants (...), and closed 317 traditional restaurants
+    and 170 satellite restaurants"). Satellites count: the outlook's openings include them (until 2014 the 10-K
+    lists them apart, then as one figure). Each 10-K gives the current and the prior year."""
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for text in paragraphs(content):
+        for m in _OPENED.finditer(text):
+            year = m.group(1)
+            if year in seen:
+                continue
+            opened, closed = (
+                sum(int(n.replace(",", "")) for n in _COUNT.findall(re.sub(r"\([^)]*\)", "", g)))
+                for g in (m.group(2), m.group(3))
+            )
+            if not opened:
+                continue
+            seen.add(year)
+            end = f"{year}-{fye_month:02d}-{calendar.monthrange(int(year), fye_month)[1]:02d}"
+            for kpi, value in (("restaurant_openings", opened), ("restaurant_closings", closed)):
+                row = kpi_row(
+                    pub, kpi, "total", float(value), "count", end, 12, "10-K text", fye_month, note=m.group(0)[:300]
+                )
+                if row and value:
+                    rows.append(row)
+    return rows
+
+
+_SGA = re.compile(r"selling, general (?:&|and) administrative expenses", re.IGNORECASE)
+_SGA_YEAR = re.compile(
+    r"(increased|decreased)\s+(?:\$[\d,]+ million, or )?[\d.]+%\s*"
+    r"\((?:(increased|decreased)\s+)?(flat|[\d.]+%) in constant currenc\w+\) for the (?:full )?year",
+    re.IGNORECASE,
+)
+
+
+def sga_text(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict]:
+    """The full-year SG&A change in constant currencies from a fourth-quarter supplement's text ("... increased 3%
+    (flat in constant currencies) for the year"), for years whose tables leave it out. The sign is the verb in the
+    parentheses ("increased 1% (decreased 3% in constant currencies)"), else the one before them."""
+    if (pub.period_end or "")[5:7] != f"{fye_month:02d}":
+        return []
+    for text in paragraphs(content):
+        start = _SGA.search(text)
+        m = _SGA_YEAR.search(text, start.end()) if start else None
+        if not m:
+            continue
+        cc = m.group(3).lower()
+        value = 0.0 if cc == "flat" else float(cc.rstrip("%")) / 100
+        if (m.group(2) or m.group(1)).lower() == "decreased":
+            value = -value
+        row = kpi_row(
+            pub,
+            "sga_growth_cc",
+            "total",
+            value + 0.0,
+            "pure",
+            pub.period_end,
+            12,
+            "text",
+            fye_month,
+            note=text[start.start() : m.end()][:300],
+        )
+        return [row] if row else []
+    return []

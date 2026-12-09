@@ -204,8 +204,34 @@ def kpi_checks(kpis: pd.DataFrame, facts: pd.DataFrame | None = None) -> list[Ch
     for _, row in kpis[kpis["note"].str.startswith("restated")].iterrows():
         out.append(Check(f"restated ({row['kpi']}, {row['segment']})", _kpi_period(row), "warn", row["note"]))
 
+    out += _openings_checks(kpis)
     if facts is not None and not facts.empty:
         out += _systemwide_crosscheck(kpis, facts)
+    return out
+
+
+def _openings_checks(kpis: pd.DataFrame) -> list[Check]:
+    """Restaurants opened less closed in a year equal the change in the year-end restaurant count. The count can
+    move for other reasons too (acquired or divested markets), so a difference is a warning."""
+    total = kpis[(kpis["segment"] == "total")]
+    yearly = total[total["kpi"].isin(["restaurant_openings", "restaurant_closings"])]
+    if yearly.empty:
+        return []
+    flows = yearly.pivot_table(index="end", columns="kpi", values="value", aggfunc="last")
+    counts = total[(total["kpi"] == "restaurants") & total["months"].isna()]
+    counts = counts.sort_values("filed").groupby("end")["value"].last()
+    out = []
+    for end, row in flows.iterrows():
+        prior = f"{int(end[:4]) - 1}{end[4:]}"
+        if end not in counts.index or prior not in counts.index:
+            continue
+        net = row.get("restaurant_openings", 0) - row.get("restaurant_closings", 0)
+        change = counts[end] - counts[prior]
+        status = "ok" if abs(net - change) < 0.5 else "warn"
+        detail = (
+            f"opened - closed {net:,.0f}, restaurant count {counts[prior]:,.0f} -> {counts[end]:,.0f} ({change:+,.0f})"
+        )
+        out.append(Check("openings less closings = change in restaurants", f"FY{end[:4]}", status, detail))
     return out
 
 

@@ -41,6 +41,8 @@ GUIDANCE_LABELS = {
 }
 # Differences within these count as meeting a point estimate ("about 45%", "approximately $2.4 billion").
 TOLERANCE = {"pure": 0.005, "usd": 0.025, "count": 0.05}  # pure: absolute; usd, count: relative
+# Actuals derived from rounded figures get more room: systemwide growth is reported in whole percents.
+ITEM_TOLERANCE = {"unit_growth_contribution": 0.01}
 
 _NUM = r"(\d[\d,]*(?:\.\d+)?)"
 _DASH = r"\s*(?:-|–|—|to|and)\s*"
@@ -188,6 +190,11 @@ def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFra
     franchised = row(kpis_annual, ("franchised_sales", "total"))
     systemwide = franchised + row(annual, "company_operated_sales").reindex(franchised.index)
     restaurants = row(kpis_annual, ("restaurants", "total"))
+    # Systemwide sales growth in constant currencies is comparable sales plus net unit expansion (and small effects
+    # such as a leap day): the difference approximates what new restaurants contributed.
+    unit_growth = row(kpis_annual, ("systemwide_sales_growth_cc", "total")) - row(
+        kpis_annual, ("comparable_sales", "total")
+    )
     interest = row(annual, "interest_expense")
     out = {
         "capex": row(annual, "capex"),
@@ -198,16 +205,18 @@ def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFra
         "sga_growth_cc": row(kpis_annual, ("sga_growth_cc", "total")),
         "sga_pct_systemwide": row(annual, "sga").reindex(systemwide.index) / systemwide,
         "net_restaurant_additions": restaurants - restaurants.shift(1),
+        "restaurant_openings": row(kpis_annual, ("restaurant_openings", "total")),
+        "unit_growth_contribution": unit_growth.round(4),
     }
     frame = pd.DataFrame({k: v for k, v in out.items() if len(v)}).T
     frame.columns = [int(str(c)[2:]) for c in frame.columns]  # "FY2025" -> 2025
     return frame
 
 
-def _within(value: float, low: float, high: float, unit: str) -> str:
+def _within(value: float, low: float, high: float, unit: str, item: str = "") -> str:
     if np.isnan(value):
         return ""
-    tol = TOLERANCE.get(unit, 0.0)
+    tol = ITEM_TOLERANCE.get(item, TOLERANCE.get(unit, 0.0))
     lo = low if np.isnan(low) else low - (tol if unit == "pure" else abs(low) * tol)
     hi = high if np.isnan(high) else high + (tol if unit == "pure" else abs(high) * tol)
     if not np.isnan(lo) and value < lo:
@@ -239,8 +248,8 @@ def compare(guidance: pd.DataFrame, actual: pd.DataFrame) -> pd.DataFrame:
                 "statements": len(g),
                 "revisions": int(changed),
                 "actual": value,
-                "vs_latest": _within(value, last["low"], last["high"], last["unit"]),
-                "vs_first": _within(value, first["low"], first["high"], first["unit"]),
+                "vs_latest": _within(value, last["low"], last["high"], last["unit"], item),
+                "vs_first": _within(value, first["low"], first["high"], first["unit"], item),
             }
         )
     order = {k: i for i, k in enumerate(GUIDANCE_LABELS)}

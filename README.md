@@ -135,6 +135,7 @@ tables. `extract` reads them into `kpis.csv` next to `facts.csv`:
 | systemwide sales growth, reported and in constant currency | segment | quarter, year-to-date |
 | franchised sales ($) | segment, ownership type | quarter, year-to-date |
 | restaurants | segment, country, ownership type | quarter end |
+| restaurants opened and closed (from the 10-K text) | company | year (2001 to today) |
 
 Each value keeps its document and filing date. Growth rates are fractions, sales in dollars. Segments keep their
 own keys across McDonald's reorganisations (`us`, `iom`, `idl` since 2019; `ilm`, `hgm`, `fm` from mid-2015;
@@ -149,7 +150,9 @@ For MCD: 5,435 values from 67 supplements (2009 to today; older reports use layo
 restaurants, franchise types add up, and systemwide sales growth matches franchised sales (release) plus
 company-operated sales (10-K/10-Q) within a point. All pass. The 19 warnings are restatements, all real:
 McDonald's restated its 2017 comparable sales when it changed how it treats hyperinflationary markets (2018), its
-2021 restaurant counts, and some 2010 country counts.
+2021 restaurant counts, and some 2010 country counts. Restaurants opened less closed match the change in the
+restaurant count in 14 of the 16 years with counts. The two warnings are FY2020 (334 against +503) and FY2025 (off by
+one restaurant).
 
 ### Segment results from the releases
 
@@ -211,16 +214,18 @@ sheet and are skipped; 2015 Q1, Q3 and 2016 Q4 have no figures). Items and the r
 | Item | Reported value |
 |---|---|
 | capex, tax rate, operating margin, FCF conversion | the 10-K (`capex`, metrics `tax_rate`, `operating_margin`, `fcf_conversion`) |
-| SG&A growth in constant currencies (2010-2021) | the release KPI `sga_growth_cc` |
+| SG&A growth in constant currencies (2010-2021) | the release KPI `sga_growth_cc` (FY2011 from the Q4 text: "increased 3% (flat in constant currencies) for the year") |
 | SG&A as % of systemwide sales (2021-) | SG&A / (franchised sales + company-operated sales) |
 | interest expense growth | interest expense over the prior year |
 | net restaurant additions (2010-2018) | change in total restaurants |
-| restaurant openings, net unit growth contribution | none (not reported as such); kept for the record |
+| restaurant openings | the 10-K: "In 2014, the Company opened 1,298 traditional restaurants and 18 satellite restaurants (...), and closed ..." (traditional plus satellite, as in the outlook) |
+| net unit growth contribution to systemwide sales growth | systemwide sales growth (cc) less comparable sales: an approximation, from growth reported in whole percents, so it counts as met within a point |
 
 `show --guidance` and `api.get_guidance_vs_actual` list the first and latest guidance per item and year, how often it
-changed and whether the result fell within the latest range. Over the 83 item-years reported so far, 43 results were
-within the latest guidance and 32 within the first. The tax rate (13 of 16), operating margin (5 of 5) and SG&A
-as % of sales (5 of 5) land in range. Capex rarely does (1 of 16): it is guided as a point ("approximately $2.4
+changed and whether the result fell within the latest range. Over the 113 item-years reported so far, 68 results
+were within the latest guidance and 56 within the first. The tax rate (13 of 16), operating margin (5 of 5), SG&A
+as % of sales (5 of 5) and restaurant openings (10 of 13) land in range; unit growth does too (15 of 16), but with
+its wide tolerance that says little. Capex rarely does (1 of 16): it is guided as a point ("approximately $2.4
 billion") and misses by more than 2.5% in either direction. Net additions mostly fell short (6 of 9). `validate`
 checks that each statement reads as a plausible range for a year the report could be speaking about; it caught an
 early version taking the year from an introduction ("challenges faced in 2013 to persist in 2014").
