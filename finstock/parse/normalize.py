@@ -100,11 +100,33 @@ def _component_rows(
     return rows
 
 
+SHARE_COUNT_CONCEPTS = {"options_outstanding"}  # besides "shares_*": counts restated for stock splits
+
+
+def split_factor(concept: Concept, published: str, splits: Iterable[tuple[str, float]]) -> float:
+    """Factor that restates a value filed on ``published`` to today's share basis: share counts multiply by the
+    ratio of every later split, per-share amounts divide by it; other values are unchanged (1.0)."""
+    ratio = 1.0
+    for day, r in splits:
+        if published and published < day:
+            ratio *= r
+    if ratio == 1.0:
+        return 1.0
+    if concept.key.startswith("shares_") or concept.key in SHARE_COUNT_CONCEPTS:
+        return ratio
+    if concept.statement == "per_share":
+        return 1 / ratio
+    return 1.0
+
+
 def facts_table(
     documents: Iterable[tuple[Publication, list[RawFact]]],
     concepts: dict[str, Concept],
     fye_month: int = 12,
+    splits: Iterable[tuple[str, float]] = (),
 ) -> pd.DataFrame:
+    """``splits``: (first day of trading on the new basis, ratio), e.g. ("2015-04-09", 2.0) for 2-for-1."""
+    splits = tuple(splits)
     documents = list(documents)
     tag_index = {tag: (c.key, i) for c in concepts.values() for i, tag in enumerate(c.tags)}
     rows = _component_rows(documents, concepts, fye_month)
@@ -119,7 +141,15 @@ def facts_table(
             value, note = f.value, ""
             if concept.startswith("shares_") and 0 < abs(value) < SHARE_CONCEPTS_MIN:
                 value, note = value * 1e6, "scaled x1e6 (filing tagged millions without scale)"
+            factor = split_factor(concepts[concept], pub.published or "", splits)
+            if factor != 1.0:
+                note = "; ".join(filter(None, [note, f"split-adjusted x{factor:g} (filed before a stock split)"]))
+                value *= factor
             fy, fq = fiscal_period(f.end, fye_month)
+            if concepts[concept].statement == "cover" and pub.period_end and f.end > pub.period_end:
+                # Cover counts dated after the period end (Starbucks: the cover date, weeks later) belong to the
+                # period of the filing; the date stays as reported, valuation looks it up from the period end.
+                fy, fq = fiscal_period(pub.period_end, fye_month)
             rows.append(
                 {
                     "concept": concept,

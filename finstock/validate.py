@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import date
 
 import pandas as pd
 
@@ -23,6 +24,19 @@ class Check:
 
 def _close(a: float, b: float, rel: float, abs_tol: float = 0.0) -> bool:
     return math.isclose(a, b, rel_tol=rel, abs_tol=abs_tol)
+
+
+def apply_known(checks: list[Check], known: dict[tuple[str, str], str]) -> list[Check]:
+    """Turn failures that were investigated and explained (``CompanyPlugin.known_differences``: (check name,
+    period) -> reason) into warnings that carry the reason; a warning gets the reason too. Passed checks are
+    unchanged."""
+    out = []
+    for c in checks:
+        reason = known.get((c.name, c.period))
+        if reason and c.status in ("fail", "warn"):
+            c = Check(c.name, c.period, "warn", f"{c.detail} (known: {reason})")
+        out.append(c)
+    return out
 
 
 def statement_checks(wide: pd.DataFrame) -> list[Check]:
@@ -48,16 +62,16 @@ def statement_checks(wide: pd.DataFrame) -> list[Check]:
             )
         rev, cost, op = val("revenue", col), val("total_costs", col), val("operating_income", col)
         if rev is not None and cost is not None and op is not None:
+            # Starbucks reports its share of equity investees' earnings in operating income, after total costs.
+            equity = val("equity_investee_income", col)
+            rev += (equity or 0.0) + (val("operating_gains", col) or 0.0)  # Starbucks: asset sales
             ok = _close(rev - cost, op, 1e-3, 1e6)
-            out.append(
-                Check(
-                    "revenue - costs = operating income", col, "ok" if ok else "fail", f"{rev - cost:,.0f} vs {op:,.0f}"
-                )
-            )
+            name = "revenue - costs" + (" + equity investees" if equity else "") + " = operating income"
+            out.append(Check(name, col, "ok" if ok else "fail", f"{rev - cost:,.0f} vs {op:,.0f}"))
         pre, tax = val("pretax_income", col), val("income_tax", col)
         if pre is not None and tax is not None and ni is not None:
             disc = val("discontinued_operations", col) or 0.0  # sold businesses (McDonald's 2007: Boston Market)
-            calc = pre - tax + disc
+            calc = pre - tax + disc - (val("noncontrolling_interest", col) or 0.0)
             name = "pretax - tax + discontinued = net income" if disc else "pretax - tax = net income"
             ok = _close(calc, ni, 1e-3, 1e6)
             out.append(Check(name, col, "ok" if ok else "fail", f"{calc:,.0f} vs {ni:,.0f}"))
@@ -97,8 +111,17 @@ def edgar_crosscheck(
     concepts: dict[str, Concept],
     fye_month: int = 12,
     rel_tol: float = 0.005,
+    splits: tuple[tuple[str, float], ...] = (),
+    tags_used: dict[tuple[str, str], str] | None = None,
 ) -> list[Check]:
-    """Compare each annual value with SEC's companyfacts (latest 10-K filing per period, same tag preference)."""
+    """Compare each annual value with SEC's companyfacts (latest 10-K filing per period, same tag preference).
+    SEC keeps values as filed: a share count or per-share amount that differs by a stock split's ratio is ours
+    restated (``splits``), and passes. ``tags_used`` ((concept, "FY2025") -> tag of our value) compares each value
+    with SEC's for the same tag; a company's own tags (``sbux:...``) are not in SEC's dataset and are skipped."""
+    ratios = {r for _day, r in splits}
+    total = math.prod(ratios) if ratios else None
+    if total:
+        ratios.add(total)
     gaap = {}
     for taxonomy, tags in company_facts.get("facts", {}).items():
         prefix = {"us-gaap": "us-gaap", "dei": "dei"}.get(taxonomy, taxonomy)
@@ -107,7 +130,9 @@ def edgar_crosscheck(
     out = []
     for concept in annual.index:
         reference: dict[str, float] = {}
+        by_tag: dict[str, dict[str, float]] = {}
         for tag in reversed(concepts[concept].tags):  # preferred tag last, so it wins
+            by_tag[tag] = {}
             for unit_values in gaap.get(tag, {}).get("units", {}).values():
                 entries = sorted(
                     (e for e in unit_values if e.get("form", "").startswith("10-K")), key=lambda e: e.get("filed", "")
@@ -119,13 +144,19 @@ def edgar_crosscheck(
                     if "start" not in e and fq != 4:
                         continue
                     reference[f"FY{fy}"] = float(e["val"])
+                    by_tag[tag][f"FY{fy}"] = float(e["val"])
         for col, ours in annual.loc[concept].dropna().items():
-            if col not in reference:
+            source = (tags_used or {}).get((concept, col))
+            ref = by_tag.get(source, {}).get(col) if source else reference.get(col)
+            if ref is None:
                 continue
-            ref = reference[col]
             name = f"EDGAR cross-check ({concept})"
             if _close(float(ours), ref, rel_tol, 1e6 if abs(ref) > 1e8 else 0.011):
                 out.append(Check(name, col, "ok", f"{ours:,.2f} vs SEC {ref:,.2f}"))
+            elif ref and any(
+                _close(float(ours) * r, ref, rel_tol, 0.011) or _close(float(ours), ref * r, rel_tol) for r in ratios
+            ):
+                out.append(Check(name, col, "ok", f"{ours:,.2f} vs SEC {ref:,.2f} (restated for the stock split)"))
             elif ref and _close(float(ours) / ref, 1e6, rel_tol):
                 # SEC copies the filing's tagging error; our value carries the repaired "in millions" scale.
                 out.append(Check(name, col, "warn", f"{ours:,.0f} vs SEC {ref:,.2f} (filing tagged millions unscaled)"))
@@ -169,7 +200,7 @@ def kpi_checks(kpis: pd.DataFrame, facts: pd.DataFrame | None = None) -> list[Ch
     k = kpis.assign(months=kpis["months"].fillna(0))
 
     # Segments add up to the total (restaurants, franchised sales), within one report.
-    for kpi, tol, rel in (("restaurants", 0.5, 0.0), ("franchised_sales", 2e6, 2e-3)):
+    for kpi, tol, rel in (("restaurants", 0.5, 0.0), ("stores", 0.5, 0.0), ("franchised_sales", 2e6, 2e-3)):
         rows = k[(k["kpi"] == kpi) & seg_level]
         for _, group in rows.groupby(keys):
             total = group[group["segment"] == "total"]
@@ -192,6 +223,16 @@ def kpi_checks(kpis: pd.DataFrame, facts: pd.DataFrame | None = None) -> list[Ch
             total = group[group["kpi"] == "restaurants_franchised"].iloc[0]
             if c := _sum_check(f"franchise types = franchised restaurants ({seg})", parts, total, 0.5):
                 out.append(c)
+    # Starbucks: company-operated + licensed = stores, for the count and for the stores opened in the period.
+    stores = k[k["kpi"].str.startswith("stores")]
+    for (_, _, _, seg), group in stores.groupby([*keys, "segment"]):
+        for total_kpi in ("stores", "stores_net_opened"):
+            parts_kpis = [f"{total_kpi}_company_operated", f"{total_kpi}_licensed"]
+            total, parts = group[group["kpi"] == total_kpi], group[group["kpi"].isin(parts_kpis)]
+            if len(total) == 1 and len(parts) == 2:
+                name = f"company-operated + licensed = {total_kpi.replace('_', ' ')} ({seg})"
+                if c := _sum_check(name, parts, total.iloc[0], 0.5):
+                    out.append(c)
     owners = k[k["kpi"].str.startswith("franchised_sales_") & (k["kpi"] != "franchised_sales_franchised")]
     for (url, end, months), parts in owners.groupby(keys):
         total = k[(k["kpi"] == "franchised_sales") & (k["segment"] == "total") & (k["url"] == url)]
@@ -205,6 +246,7 @@ def kpi_checks(kpis: pd.DataFrame, facts: pd.DataFrame | None = None) -> list[Ch
         out.append(Check(f"restated ({row['kpi']}, {row['segment']})", _kpi_period(row), "warn", row["note"]))
 
     out += _openings_checks(kpis)
+    out += _store_flow_checks(kpis)
     if facts is not None and not facts.empty:
         out += _systemwide_crosscheck(kpis, facts)
     return out
@@ -232,6 +274,47 @@ def _openings_checks(kpis: pd.DataFrame) -> list[Check]:
             f"opened - closed {net:,.0f}, restaurant count {counts[prior]:,.0f} -> {counts[end]:,.0f} ({change:+,.0f})"
         )
         out.append(Check("openings less closings = change in restaurants", f"FY{end[:4]}", status, detail))
+    return out
+
+
+def _store_flow_checks(kpis: pd.DataFrame) -> list[Check]:
+    """Starbucks: net stores opened in the year equal the change in the year-end store count, and the four quarters
+    add up to the year. Transfers between segments and ownership types are inside the net figure, so only the company
+    total is compared; a difference is a warning (the count may be restated later)."""
+    total = kpis[(kpis["segment"] == "total") & kpis["kpi"].isin(["stores", "stores_net_opened"])]
+    if total.empty:
+        return []
+    latest = total.sort_values("filed").groupby(["kpi", "end", "months"], dropna=False)["value"].last()
+    counts = {end: v for (kpi, end, months), v in latest.items() if kpi == "stores" and pd.isna(months)}
+    flows = {(end, months): v for (kpi, end, months), v in latest.items() if kpi == "stores_net_opened"}
+    out = []
+    year_ends = sorted(end for end, months in flows if months == 12)
+    for end in year_ends:
+        net = flows[(end, 12)]
+        prior = max(
+            (
+                e
+                for e in counts
+                if e < end
+                and (date.fromisoformat(end) - date.fromisoformat(e)).days < 380
+                and (date.fromisoformat(end) - date.fromisoformat(e)).days > 350
+            ),
+            default=None,
+        )
+        if end in counts and prior:
+            change = counts[end] - counts[prior]
+            ok = abs(net - change) < 0.5
+            detail = f"net opened {net:,.0f}, stores {counts[prior]:,.0f} -> {counts[end]:,.0f} ({change:+,.0f})"
+            out.append(Check("net stores opened = change in stores", f"FY{end[:4]}", "ok" if ok else "warn", detail))
+        quarters = [
+            v
+            for (e, m), v in flows.items()
+            if m == 3 and 0 <= (date.fromisoformat(end) - date.fromisoformat(e)).days < 360
+        ]
+        if len(quarters) == 4:
+            ok = abs(sum(quarters) - net) < 0.5
+            detail = f"quarters {sum(quarters):,.0f} vs year {net:,.0f}"
+            out.append(Check("quarters add up (net stores opened)", f"FY{end[:4]}", "ok" if ok else "warn", detail))
     return out
 
 
@@ -454,29 +537,33 @@ def _stooq_checks(tiingo: pd.DataFrame, stooq: pd.Series) -> list[Check]:
 
 
 def _dividend_checks(tiingo: pd.DataFrame, facts: pd.DataFrame, fye_month: int) -> list[Check]:
-    """Cash dividends by ex-date in each fiscal year (Tiingo) = dividends declared per share (10-K), to a cent."""
+    """Cash dividends by ex-date in each fiscal year (Tiingo) = dividends declared per share (10-K), to a cent.
+
+    Dividends paid before a stock split are restated to today's shares, like the 10-K figures filed before it. A
+    company that declares each dividend a quarter before its ex-date (Starbucks) matches the ex-dates of the window
+    one quarter later; that is accepted too and said in the detail."""
     dps = facts[(facts["concept"] == "dividends_per_share") & (facts["months"] == 12)]
-    paid = tiingo["dividend"].fillna(0)
+    splits = tiingo["split"].fillna(1.0) if "split" in tiingo else pd.Series(1.0, index=tiingo.index)
+    later_splits = splits[::-1].cumprod()[::-1].shift(-1, fill_value=1.0)
+    paid = tiingo["dividend"].fillna(0) / later_splits
     paid = paid[paid > 0]
-    by_year: dict[int, float] = {}
-    for day, amount in paid.items():
-        fy, _ = fiscal_period(day, fye_month)
-        by_year[fy] = by_year.get(fy, 0.0) + amount
     out = []
     for _, row in dps.iterrows():
         fy = int(row["fy"])
         if tiingo.index[0] > row["start"] or tiingo.index[-1] < row["end"]:
             continue  # prices do not cover the whole fiscal year
-        got = by_year.get(fy, 0.0)
-        ok = abs(got - row["value"]) <= 0.011
-        out.append(
-            Check(
-                "dividends (Tiingo ex-dates) = dividends declared (10-K)",
-                f"FY{fy}",
-                "ok" if ok else "warn",
-                f"{got:.2f} vs {row['value']:.2f} per share",
-            )
-        )
+        got = float(paid[(paid.index >= row["start"]) & (paid.index <= row["end"])].sum())
+        later = (pd.Timestamp(row["start"]) + pd.DateOffset(months=3)).date().isoformat()
+        later_end = (pd.Timestamp(row["end"]) + pd.DateOffset(months=3)).date().isoformat()
+        shifted = float(paid[(paid.index > later) & (paid.index <= later_end)].sum())
+        if abs(got - row["value"]) <= 0.011:
+            status, detail = "ok", f"{got:.2f} vs {row['value']:.2f} per share"
+        elif tiingo.index[-1] >= later_end and abs(shifted - row["value"]) <= 0.011:
+            status = "ok"
+            detail = f"{shifted:.2f} vs {row['value']:.2f} per share (ex-dates one quarter after declaration)"
+        else:
+            status, detail = "warn", f"{got:.2f} vs {row['value']:.2f} per share"
+        out.append(Check("dividends (Tiingo ex-dates) = dividends declared (10-K)", f"FY{fy}", status, detail))
     return out
 
 

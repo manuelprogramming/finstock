@@ -67,6 +67,7 @@ class Fetcher:
         self.timeout = timeout
         self.respect_robots = respect_robots
         self._last: dict[str, float] = {}
+        self._delay: dict[str, float] = {}  # host -> robots.txt Crawl-delay in seconds
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
         self._ssl = _ssl_context()
 
@@ -85,6 +86,9 @@ class Fetcher:
             except FetchError:
                 rp.parse([])  # no robots.txt: everything allowed
             self._robots[base] = rp
+            delay = rp.crawl_delay(self.user_agent) if rp is not None else None
+            if delay:
+                self._delay[parts.netloc] = float(delay)
         rp = self._robots[base]
         if rp is None:
             raise AccessDenied(f"{base} refuses automated requests from this network (robots.txt returned 403)")
@@ -93,7 +97,8 @@ class Fetcher:
     def _wait(self, host: str) -> None:
         last = self._last.get(host)
         if last is not None:
-            delay = self.min_interval - (time.monotonic() - last)
+            # robots.txt Crawl-delay where the site sets one (investor.starbucks.com: 10 seconds)
+            delay = max(self.min_interval, self._delay.get(host, 0.0)) - (time.monotonic() - last)
             if delay > 0:
                 time.sleep(delay)
         self._last[host] = time.monotonic()

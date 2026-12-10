@@ -80,6 +80,7 @@ def get_financials(ticker: str, freq: str = "annual", root: str | Path | None = 
     """Statements as concept x period. ``freq`` is "annual" (FY2025, ...) or "quarterly" (2025Q3, ...)."""
     concepts = _statement_concepts(ticker, notes=False)
     facts = load_facts(ticker, root)
+    facts = facts[facts["concept"].isin(concepts)]  # the notes are in get_notes
     if freq == "annual":
         return normalize.annual(facts, concepts)
     if freq == "quarterly":
@@ -99,10 +100,11 @@ def get_notes(ticker: str, freq: str = "annual", root: str | Path | None = None)
     facts = load_facts(ticker, root)
     facts = facts[facts["concept"].isin(concepts)]
     if freq == "annual":
-        table = notes.clean_notes(normalize.annual(facts, concepts))
+        fye = get_plugin(ticker).fiscal_year_end_month
+        table = notes.clean_notes(normalize.annual(facts, concepts), fye)
         return notes.with_employees(table, load_kpis(ticker, root))
     if freq == "quarterly":
-        return notes.clean_notes(normalize.quarterly(facts, concepts)[0])
+        return notes.clean_notes(normalize.quarterly(facts, concepts)[0], get_plugin(ticker).fiscal_year_end_month)
     raise ValueError("freq must be 'annual' or 'quarterly'")
 
 

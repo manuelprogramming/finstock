@@ -120,6 +120,12 @@ def cmd_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _annual_tags(facts: pd.DataFrame) -> dict[tuple[str, str], str]:
+    """(concept, "FY2025") -> the tag of the annual value (12-month flow or fourth-quarter balance)."""
+    annual = facts[(facts["months"] == 12) | (facts["months"].isna() & (facts["fq"] == 4))]
+    return {(r.concept, f"FY{r.fy}"): r.tag for r in annual.itertuples()}
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     plugin = get_plugin(args.ticker)
     concepts = plugin.concepts()
@@ -155,9 +161,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if args.edgar and plugin.sec_cik:
         try:
             cf = edgar.company_facts(Fetcher(), plugin.sec_cik)
-            checks += validate.edgar_crosscheck(annual, cf, concepts, plugin.fiscal_year_end_month)
+            checks += validate.edgar_crosscheck(
+                annual, cf, concepts, plugin.fiscal_year_end_month, splits=plugin.splits, tags_used=_annual_tags(facts)
+            )
         except FetchError as exc:
             print(f"EDGAR cross-check skipped: {exc}", file=sys.stderr)
+    checks = validate.apply_known(checks, plugin.known_differences)
     counts = {s: sum(c.status == s for c in checks) for s in ("ok", "warn", "fail")}
     for c in checks:
         if c.status != "ok" or args.verbose:

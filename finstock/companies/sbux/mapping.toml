@@ -1,0 +1,46 @@
+# Starbucks-specific tags (sbux:*) and preferences over the default mapping.
+
+[concepts.cash]
+# From FY2022 the balance sheet line is tagged only with the element that includes restricted cash (immaterial).
+tags = ["us-gaap:CashAndCashEquivalentsAtCarryingValue", "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
+
+[concepts.equity_investee_income]
+# Starbucks' share of the earnings of its partners (licensed markets, the North American Coffee Partnership with
+# PepsiCo, ...). It is part of operating income but comes after total operating expenses.
+label = "Income from equity investees"
+statement = "income"
+# FY2009-2011 tag the income statement line with Starbucks' own element; the us-gaap element is then the cash
+# flow adjustment, with the opposite sign.
+tags = ["sbux:IncomeFromEquityInvestees", "us-gaap:IncomeLossFromEquityMethodInvestments"]
+
+[concepts.depreciation_amortization]
+# Total D&A from the cash flow statement; the income statement line leaves out D&A in cost of sales, and the 10-Qs
+# tag only that line for the quarter, so quarters come from year-to-date differences of the total.
+tags = ["us-gaap:DepreciationDepletionAndAmortization"]
+
+[concepts.operating_gains]
+# Gains reported in operating income after total costs: properties sold (FY2011).
+label = "Gains on sales of assets (in operating income)"
+statement = "income"
+# us-gaap:GainLossOnDispositionOfAssets1 would add the FY2023 divestiture, but the FY2020-2022 10-Qs use it for a
+# line inside total costs; FY2023 is a reviewed difference instead (plugin.known_differences).
+tags = ["us-gaap:GainLossOnSaleOfProperties"]
+
+[concepts.deferred_tax]
+# The tax note's deferred total; us-gaap:DeferredIncomeTaxExpenseBenefit is the cash flow line (it includes
+# other items, e.g. -1,495 vs -1,449 in FY2019).
+tags = ["us-gaap:DeferredIncomeTaxesAndTaxCredits", "us-gaap:DeferredIncomeTaxExpenseBenefit"]
+
+# --- Notes ---------------------------------------------------------------------------------------------------------
+[concepts.rent_expense]
+# Operating lease cost (ASC 842, from FY2020); before, the minimum (fixed) rentals. Starbucks also pays
+# variable rent (FY2025: $1,246M on top of $2,097M).
+label = "Operating lease cost (rent)"
+statement = "leases"
+tags = ["us-gaap:OperatingLeaseCost", "us-gaap:OperatingLeasesRentExpenseMinimumRentals"]
+
+[concepts.lease_cost_total]
+label = "Total lease cost (incl. variable rent)"
+statement = "leases"
+# Before ASC 842: minimum plus contingent rentals.
+tags = ["us-gaap:LeaseCost", "us-gaap:LeaseAndRentalExpense"]

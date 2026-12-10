@@ -16,7 +16,11 @@ from lxml import html
 CONTEXT_CHARS = 400
 
 # A number, optionally in parentheses (negative); "—" means zero, "n/m" not meaningful.
-_TOKEN = re.compile(r"\(\s*\d[\d,]*(?:\.\d+)?\s*\)|\d[\d,]*(?:\.\d+)?|n/m|[—–]", re.IGNORECASE)
+# A hyphen-minus right before a number is its sign ("-6 %", Starbucks 2010), unless it joins words or numbers
+# ("27-Jun-10", "2010-2011").
+_TOKEN = re.compile(
+    r"\(\s*\d[\d,]*(?:\.\d+)?\s*\)|(?<![\w.)-])-?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?|n/m|[—–]", re.IGNORECASE
+)
 _LABEL_NOISE = re.compile(r"[*†‡]+|\(\d\)$")
 
 
@@ -50,8 +54,8 @@ def numbers(text: str) -> list[float | None]:
         elif tok in ("—", "–"):
             out.append(0.0)
         else:
-            negative = tok.startswith("(")
-            value = float(tok.strip("() ").replace(",", ""))
+            negative = tok.startswith(("(", "-"))
+            value = float(tok.strip("()- ").replace(",", ""))
             out.append(-value if negative else value)
     return out
 

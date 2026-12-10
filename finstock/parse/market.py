@@ -190,6 +190,8 @@ def period_end(column: str, fye_month: int = 12) -> date:
 
 def _asof(series: pd.Series, day: date, max_gap: int = 10) -> float:
     """The last value on or before ``day`` (dates as ISO strings in the index), if at most ``max_gap`` days old."""
+    if series.empty:  # a rate series that was not downloaded
+        return np.nan
     key = day.isoformat()
     before = series[series.index <= key]
     if before.empty or (day - date.fromisoformat(before.index[-1])).days > max_gap:
@@ -228,8 +230,11 @@ def valuation(
     tiingo = prices[prices["source"] == "tiingo"].set_index("date").sort_index()
     if tiingo.empty or wide.empty:
         return pd.DataFrame()
-    close, adj = tiingo["close"], tiingo["adj_close"]
-    divs = tiingo["dividend"].fillna(0)
+    # Prices and dividends as traded, restated to today's share basis like the share counts and EPS: divided by
+    # every split after the day (Tiingo gives the split factor on the first day on the new basis).
+    later_splits = tiingo["split"].fillna(1.0)[::-1].cumprod()[::-1].shift(-1, fill_value=1.0)
+    close, adj = tiingo["close"] / later_splits, tiingo["adj_close"]
+    divs = tiingo["dividend"].fillna(0) / later_splits
     rate = {s: g.set_index("date")["value"].sort_index() for s, g in rates.groupby("series")}
     empty = pd.Series(dtype=float)
 

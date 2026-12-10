@@ -66,6 +66,12 @@ class CompanyPlugin:
     # values are in kpis.csv all the same, `show --results` lists them apart from `--kpis`.
     result_tables: frozenset[str] = frozenset()
     segment_labels: dict[str, str] = {}  # labels for KPI segment keys
+    # Stock splits since the first XBRL filing: (first trading day on the new basis, ratio). Share counts and
+    # per-share amounts filed before a split are restated to today's basis.
+    splits: tuple[tuple[str, float], ...] = ()
+    # Check failures that were investigated and are explained by the filings: (check name, period) -> reason.
+    # `validate` reports them as warnings with the reason.
+    known_differences: dict[tuple[str, str], str] = {}
 
     def concepts(self) -> dict[str, Concept]:
         files = [DEFAULT_MAPPING] + ([self.mapping_file] if self.mapping_file else [])

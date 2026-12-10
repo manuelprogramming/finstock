@@ -7,6 +7,9 @@ principal, lease payments the company owes, and rent it will receive as a lessor
 
 from __future__ import annotations
 
+import calendar
+from datetime import date
+
 import numpy as np
 import pandas as pd
 
@@ -33,18 +36,27 @@ NOTE_METRIC_LABELS = {
 NOTE_RATIOS = {"lease_adjusted_leverage", "rent_coverage", "interest_paid_to_expense"}
 
 
-# Lease liabilities and right-of-use assets are on the balance sheet from ASC 842 (fiscal 2019). Earlier filings tag
-# a zero asset at the 2018 year end and the opening liability on 1 January 2019, which would land in FY2018.
+# Lease liabilities and right-of-use assets are on the balance sheet from ASC 842, required for fiscal years starting
+# after 15 December 2018: FY2019 for a December year end (McDonald's), FY2020 for a September one (Starbucks).
+# Earlier filings tag a zero asset at the year end before and the opening liability on the adoption date, which
+# would land in the year before adoption.
 LEASE_BALANCES = ("lease_liabilities", "right_of_use_assets")
-LEASE_BALANCES_FROM = 2019
+ASC_842_FROM = date(2018, 12, 15)
 
 
-def clean_notes(wide: pd.DataFrame) -> pd.DataFrame:
-    """Drop lease balances before ASC 842 (columns "FY2018" or "2018Q4")."""
+def first_asc_842_year(fye_month: int = 12) -> int:
+    """The first fiscal year that starts after 15 December 2018."""
+    fy = ASC_842_FROM.year
+    while date(fy - 1, fye_month, calendar.monthrange(fy - 1, fye_month)[1]) < ASC_842_FROM:
+        fy += 1
+    return fy
+
+
+def clean_notes(wide: pd.DataFrame, fye_month: int = 12) -> pd.DataFrame:
+    """Drop lease balances before ASC 842 (columns "FY2018" or "2018Q4"; quarters are labelled by fiscal year)."""
     out = wide.copy()
-    early = [
-        c for c in out.columns if int(str(c)[2:6] if str(c).startswith("FY") else str(c)[:4]) < LEASE_BALANCES_FROM
-    ]
+    first = first_asc_842_year(fye_month)
+    early = [c for c in out.columns if int(str(c).removeprefix("FY")[:4]) < first]
     for key in LEASE_BALANCES:
         if key in out.index:
             out.loc[key, early] = np.nan

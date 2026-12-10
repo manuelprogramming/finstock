@@ -213,7 +213,7 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
             continue
         docs.append((pub, facts))
         report.documents += 1
-    table = facts_table(docs, concepts, plugin.fiscal_year_end_month)
+    table = facts_table(docs, concepts, plugin.fiscal_year_end_month, plugin.splits)
     report.facts = len(table)
     save_facts(plugin.ticker, table, root)
     segments = segment_facts_table(docs, concepts, plugin.segment_key, plugin.fiscal_year_end_month)

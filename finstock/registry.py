@@ -13,7 +13,7 @@ def register(cls: type[CompanyPlugin]) -> type[CompanyPlugin]:
 
 
 def _load_builtin() -> None:
-    from .companies import mcd  # noqa: F401 - registers on import
+    from .companies import mcd, sbux  # noqa: F401 - registers on import
 
 
 def get_plugin(ticker: str) -> CompanyPlugin:

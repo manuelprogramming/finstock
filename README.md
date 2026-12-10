@@ -106,6 +106,9 @@ finstock/
                     documents.csv + text/
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
                     kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees)
+  companies/sbux/   plugin.py (September year end, 2015 split, IR sitemap, known differences), mapping.toml,
+                    kpis.py (release tables and prose: comparable sales, store data; 10-K text: employees),
+                    guidance.py ("Fiscal 20XX Targets / Guidance" sections of the releases)
 ```
 
 Extraction rules worth knowing:
@@ -379,6 +382,67 @@ dividends). 2000 does not: Tiingo has a $0.46875 dividend on 13 September 2000 t
 dividend was the $0.215 annual one in November), so Tiingo's adjusted closes before that day are 1.7% low. Traded
 closes, and so the valuation, are unaffected; only total returns measured from before that date are.
 
+## Starbucks (SBUX)
+
+Starbucks runs with the same coverage as McDonald's: statements and checks, business segments, release KPIs,
+guidance, notes and schedules, document text, market data and valuation.
+
+```bash
+uv run finstock crawl SBUX --source all   # 10-K/10-Q, 8-K exhibits, IR event pages, Wayback copies
+uv run finstock extract SBUX && uv run finstock validate SBUX
+uv run finstock show SBUX --quarterly --kpis    # comparable sales, transactions, ticket; stores by segment and type
+uv run finstock show SBUX --guidance            # targets since fiscal 2005 against what was reported
+```
+
+What is different from McDonald's, and how finstock handles it:
+
+- **Fiscal year.** 52 or 53 weeks, ending on the Sunday nearest 30 September (`fiscal_year_end_month = 9`). Q1 FY2026
+  ends on 28 December 2025. Document names on the IR site ("Q1 FY26", "1Q23", "SBUXQ22023") are read as fiscal
+  quarters (`IrSite.fiscal_year_end_month`). The ASC 842 lease figures start in FY2020, the first fiscal year that
+  began after 15 December 2018.
+- **Stock split.** 2-for-1 on 9 April 2015 (`splits`). Share counts, per-share amounts and EPS guidance filed before
+  it are restated per today's share and noted in `facts.csv`. The SEC cross-check accepts a value that differs from
+  SEC's by exactly the split ratio. Valuation divides prices and dividends as traded by every later split, using
+  Tiingo's split factor.
+- **IR site.** investor.starbucks.com allows crawling with a `Crawl-delay` of 10 seconds, which the fetcher honours
+  per host. Its listings are drawn by JavaScript, so the crawl starts from the sitemap (`IrSite.sitemap_urls`,
+  `sitemap_pattern`): event pages carry transcripts, "Earnings at a Glance" sheets and release PDFs. `wayback` adds
+  older copies of the same document folder.
+- **Operating income.** It includes income from equity investees (Starbucks' share of joint ventures such as Korea
+  and, from FY2026, the China joint venture with Boyu), so the identity check adds it. Two items sit outside total
+  costs: the $91.3M gain on the Seattle's Best Coffee sale (FY2023) and a $30.2M property gain in 2011Q4.
+- **Known differences.** `CompanyPlugin.known_differences` maps a check name and period to the reason someone found.
+  Such a check shows as a warning with "(known: ...)" in place of a failure: the two gains above, segment
+  totals restated later (FY2012-2013), partly tagged segments during the FY2012 reorganisation, and the Q4 FY2020
+  dividend that was declared in Q1 FY2021.
+
+Release KPIs (`kpis.csv`):
+
+- **Comparable sales**, with the change in transactions and average ticket, by segment (U.S., North America, Americas,
+  China/Asia Pacific, China, EMEA, International, global). Quarters FY2004-FY2026, fiscal years where the release
+  gives them. From FY2010 they come from tables: the segment results and supplemental data (one table per segment)
+  and, in 2011-2018, a summary table. Before FY2010, and for the global figure from FY2019, they come from sentences
+  ("comparable store sales growth of eight percent for the quarter", "Global comparable store sales increased 4%").
+  Sentences about targets, a single month or a single week are left out. FY2008 Q2-Q3 have no figure: those releases
+  give only "a mid-single-digit decline".
+- **Store data**: stores open at the period end and net stores opened (and transferred) in the quarter and year to
+  date, by segment and by company-operated or licensed ("coffeehouses" from FY2026), FY2004-FY2026. The checks:
+  segments add up to the total, company-operated plus licensed equals all stores, net openings in a year equal the
+  change in the year-end count, and the four quarters add up to the year. All pass.
+- **Employees** from Item 1 of the 10-K, FY2002-FY2026: worldwide, U.S. and outside the U.S.
+
+Guidance comes from the "Fiscal 20XX Targets" (later "Guidance") section of each release: revenue growth,
+comparable sales (global and by market), net new stores, GAAP EPS, tax rate, capex and operating margin, 224
+statements for FY2005-FY2027. Figures in words ("three percent to seven percent", "mid single digits", "double
+digits", "mid-teens") and the low or high end of a range are read as ranges. Non-GAAP figures, quarter targets and
+the explanation after a target ("..., reflecting 15% to 20% growth over non-GAAP EPS") are left out. Starbucks gave
+no guidance for fiscal 2025.
+
+Current SBUX result: 500 documents (145 10-K/10-Q, 135 8-K exhibits, 90 from the IR site, 130 Wayback copies),
+460 with searchable text. 70 filings with XBRL give FY2007-FY2026 statements and 2008Q3-2026Q4 quarters, plus 511
+segment facts. `validate`: 2,428 ok, 123 warnings, 0 failed. Most warnings are real year-on-year swings of more
+than 50% (the FY2013 Kraft arbitration charge, the pandemic, the FY2018 Nestlé up-front payment).
+
 ## Adding a company
 
 1. `finstock/companies/<ticker>/plugin.py`: subclass `CompanyPlugin` and decorate it with `@register`. Set the
@@ -386,6 +450,10 @@ closes, and so the valuation, are unaffected; only total returns measured from b
 2. `mapping.toml`: company-specific tags (`<prefix>:...`) and overrides of `concepts.toml`.
 3. Import it in `registry._load_builtin`.
 4. Run `crawl`, `extract` and `validate`, then fix the mapping until validation is clean.
+
+Settings for companies unlike McDonald's: `fiscal_year_end_month` (and the same on `IrSite`), `splits` for stock
+splits since the first XBRL filing, `known_differences` for failures you have explained, and `IrSite.sitemap_urls`
+for IR sites whose listings need JavaScript.
 
 Non-US companies: EU issuers publish ESEF annual reports as inline XBRL, so `parse/ixbrl.py` applies unchanged.
 Only the source (`ir` or a filings.xbrl.org adapter) and an IFRS concept mapping are new.

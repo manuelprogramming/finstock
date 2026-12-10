@@ -40,9 +40,17 @@ GUIDANCE_LABELS = {
     "restaurants": "Restaurants (year end)",
     "restaurant_openings": "Restaurant openings",
     "unit_growth_contribution": "Net unit growth contribution to systemwide sales growth (cc)",
+    # eps_diluted and comparable_sales keep the statement / KPI label of the same key
+    "revenue_growth": "Revenue growth",
+    "comparable_sales_us": "Comparable sales growth (U.S.)",
+    "comparable_sales_north_america": "Comparable sales growth (North America)",
+    "comparable_sales_americas": "Comparable sales growth (Americas)",
+    "comparable_sales_china": "Comparable sales growth (China)",
+    "comparable_sales_international": "Comparable sales growth (International)",
+    "net_new_stores": "Net new stores (global)",
 }
 # Differences within these count as meeting a point estimate ("about 45%", "approximately $2.4 billion").
-TOLERANCE = {"pure": 0.005, "usd": 0.025, "count": 0.05}  # pure: absolute; usd, count: relative
+TOLERANCE = {"pure": 0.005, "usd": 0.025, "count": 0.05, "usd/shares": 0.005}  # pure: absolute; usd, count: relative
 # Actuals derived from rounded figures get more room: systemwide growth is reported in whole percents.
 ITEM_TOLERANCE = {"unit_growth_contribution": 0.01}
 
@@ -98,7 +106,8 @@ def parse_range(text: str, unit: str) -> tuple[float, float, str] | None:
         m = re.search(rf"\${_NUM}\s*(billion|million)?{_DASH}\$?{_NUM}\s*(billion|million)", t)
         if m:
             scale = 1e9 if m.group(4) == "billion" else 1e6
-            return _f(m.group(1)) * scale, _f(m.group(3)) * scale, "range"
+            low_scale = {"billion": 1e9, "million": 1e6}.get(m.group(2) or "", scale)  # "$950 million to $1 billion"
+            return _f(m.group(1)) * low_scale, _f(m.group(3)) * scale, "range"
         m = re.search(rf"(about|approximately|nearly|over|more than)?\s*\${_NUM}\s*(billion|million)", t)
         if m:
             value = _f(m.group(2)) * (1e9 if m.group(3) == "billion" else 1e6)
@@ -184,6 +193,9 @@ def guidance_table(rows: Iterable[dict]) -> pd.DataFrame:
 # --- against the reported results ----------------------------------------------------------------------------------
 
 
+COMPARABLE_SEGMENTS = ("us", "north_america", "americas", "china", "international")
+
+
 def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFrame) -> pd.DataFrame:
     """The reported value of each guidance item, item x FY, from the annual statements, metrics and release KPIs."""
 
@@ -199,7 +211,14 @@ def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFra
         kpis_annual, ("comparable_sales", "total")
     )
     interest = row(annual, "interest_expense")
+    revenue = row(annual, "revenue")
+    stores = {f"comparable_sales_{seg}": row(kpis_annual, ("comparable_sales", seg)) for seg in COMPARABLE_SEGMENTS}
     out = {
+        **stores,
+        "comparable_sales": row(kpis_annual, ("comparable_sales", "total")),
+        "net_new_stores": row(kpis_annual, ("stores_net_opened", "total")),
+        "revenue_growth": (revenue / revenue.shift(1) - 1).round(4),
+        "eps_diluted": row(annual, "eps_diluted"),
         "capex": row(annual, "capex"),
         "tax_rate": row(metrics, "tax_rate"),
         "operating_margin": row(metrics, "operating_margin"),

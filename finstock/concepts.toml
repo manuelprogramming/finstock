@@ -49,6 +49,11 @@ tags = [
     "us-gaap:IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity",
 ]
 
+[concepts.noncontrolling_interest]
+label = "Net income attributable to noncontrolling interests"
+statement = "income"
+tags = ["us-gaap:NetIncomeLossAttributableToNoncontrollingInterest"]
+
 [concepts.net_income]
 label = "Net income"
 statement = "income"
@@ -225,7 +230,7 @@ additive = false
 [concepts.lease_payments]
 label = "Lease payments (operating lease liabilities)"
 statement = "leases"
-tags = ["us-gaap:PaymentsOfLeaseLiabilities"]
+tags = ["us-gaap:PaymentsOfLeaseLiabilities", "us-gaap:OperatingLeasePayments"]
 
 # Share-based compensation
 [concepts.sbc_expense]
