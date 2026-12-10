@@ -173,12 +173,12 @@ def test_release_segment_comps_and_store_data():
     assert got[("comparable_sales", "north_america", 3)] == 0.0
     assert got[("comparable_transactions", "north_america", 3)] == -0.01
     assert got[("comparable_ticket", "north_america", 3)] == 0.01
-    assert got[("stores", "north_america", None)] == 18311
-    assert got[("stores_company_operated", "north_america", None)] == 11018
-    assert got[("stores_net_opened_company_operated", "north_america", 3)] == -435
-    assert got[("stores_net_opened", "total", 12)] == -113
+    assert got[("units", "north_america", None)] == 18311
+    assert got[("units_company_operated", "north_america", None)] == 11018
+    assert got[("units_net_opened_company_operated", "north_america", 3)] == -435
+    assert got[("units_net_opened", "total", 12)] == -113
     assert all(r["end"] == "2025-09-28" for r in rows)
-    checks = validate.kpi_checks(pd.DataFrame(rows))
+    checks = validate.kpi_checks(pd.DataFrame(rows), get_plugin("SBUX").kpi_rules)
     assert {c.status for c in checks if "licensed" in c.name} == {"ok"}
 
 
@@ -240,13 +240,13 @@ def test_guidance_sections():
     )
     rows, _ = guidance.extract(pub("2005-09-30", published="2005-11-17"), content, (("2015-04-09", 2.0),))
     got = {(r["item"], r["fy"]): (r["low"], r["high"]) for r in rows}
-    assert got[("net_new_stores", 2006)] == (1800, 1800)
+    assert got[("units_net_opened", 2006)] == (1800, 1800)
     assert got[("revenue_growth", 2006)] == (0.2, 0.2)
     assert got[("comparable_sales", 2006)] == (0.03, 0.07)
     assert got[("eps_diluted", 2006)] == (0.315, 0.325)  # restated for the 2015 split
     assert got[("capex", 2006)] == (8e8, 8e8)
     assert got[("comparable_sales", 2027)] == (0.03, 0.03)
-    assert got[("net_new_stores", 2027)] == (1100, 1100)
+    assert got[("units_net_opened", 2027)] == (1100, 1100)
     assert ("eps_diluted", 2027) not in got  # a quarter target
 
 

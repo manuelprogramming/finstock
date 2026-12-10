@@ -152,10 +152,6 @@ def load_guidance(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     return df[GUIDANCE_COLUMNS]
 
 
-def text_dir(ticker: str, root: str | Path | None = None) -> Path:
-    return data_dir(root) / ticker.upper() / "text"
-
-
 def documents_path(ticker: str, root: str | Path | None = None) -> Path:
     return data_dir(root) / ticker.upper() / "documents.csv"
 

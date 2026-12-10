@@ -12,8 +12,9 @@ from __future__ import annotations
 import re
 
 from ...models import Publication
-from ...parse.guidance import guidance_row, paragraphs, parse_range, section, sentences
+from ...parse.guidance import guidance_row, parse_range, section, sentences
 from ...parse.tables import tables
+from ...parse.text import paragraphs
 
 HEADING = r"(?:\d{4}\s+)?outlook(?:\s+for\s+\d{4})?"
 STOP = r"restaurant information|systemwide restaurants|long-term|cautionary|forward-looking"
@@ -33,16 +34,16 @@ ITEMS: tuple[tuple[str, str, str, str | None], ...] = (
         r"\b(?:reflecting|to)\b.*$",
     ),
     ("interest_expense_growth", "pure", r"interest expense .*(?:increase|decrease|flat)", r"interest expense.*$"),
-    ("net_restaurant_additions", "count", r"net additions of", r"net additions of.*$"),
+    ("units_net_opened", "count", r"net additions of", r"net additions of.*$"),
     # from 2026: "approximately 2,100 net restaurant additions in 2026, targeting 50,000 global units by ... 2028"
     (
-        "net_restaurant_additions",
+        "units_net_opened",
         "count",
         r"[\d,]+ net restaurant additions",
         r"[^,;]*?[\d,]+ net restaurant additions[^,;]*",
     ),
-    ("restaurants", "count", r"targeting [\d,]+ global units", r"targeting [\d,]+ global units[^.;]*"),
-    ("restaurant_openings", "count", r"expects to open", r"expects to open.*$"),
+    ("units", "count", r"targeting [\d,]+ global units", r"targeting [\d,]+ global units[^.;]*"),
+    ("units_opened", "count", r"expects to open", r"expects to open.*$"),
     (
         "unit_growth_contribution",
         "pure",
@@ -50,7 +51,7 @@ ITEMS: tuple[tuple[str, str, str, str | None], ...] = (
         r"\b(?:to add|contribute)\b.*$",
     ),
 )
-CLAUSE_YEAR_ITEMS = {"restaurants"}
+CLAUSE_YEAR_ITEMS = {"units"}
 _SKIP = re.compile(
     r"\bfor the (?:second half|first half|first|second|third|fourth) quarter|\bfor the (?:first|second) half"
     r"|^excluding|adjusted operating",
@@ -96,7 +97,7 @@ def extract(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
             if not re.search(pattern, sentence, re.IGNORECASE):
                 continue
             if (
-                item == "restaurant_openings"
+                item == "units_opened"
                 and re.search(r"expects to open .{0,40}in the U\.S\.", sentence)
                 and not sentence.lower().startswith("globally")
             ):
@@ -163,7 +164,7 @@ def targets(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
                     count = float(m.group(1).replace(",", ""))
                     rows.append(
                         guidance_row(
-                            pub, "restaurants", int(m.group(2)), (count, count, "target"), "count", f"{label}: {text}"
+                            pub, "units", int(m.group(2)), (count, count, "target"), "count", f"{label}: {text}"
                         )
                     )
                 for pattern, item, unit in TARGET_ROWS:

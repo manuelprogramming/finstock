@@ -17,4 +17,4 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       # Offline tests only: crawling is never part of CI.
-      - run: uv run pytest --cov=finstock --cov-report=term-missing:skip-covered
+      - run: uv run pytest --cov=finstock --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=85

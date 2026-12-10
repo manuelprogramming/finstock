@@ -13,6 +13,7 @@ from ...crawl.irsite import IrSite, LinkRule
 from ...models import Publication
 from ...plugin import CompanyPlugin
 from ...registry import register
+from ...rules import CountChange, PartsAddUp, SegmentsAddUp
 from . import guidance, kpis
 
 IR_BASE = "https://investor.starbucks.com/"
@@ -50,6 +51,22 @@ class Starbucks(CompanyPlugin):
     kpi_kinds = frozenset({"10-K", "earnings_release"})
     kpi_labels = kpis.KPI_LABELS
     segment_labels = {**kpis.SEGMENT_LABELS, "outside_us": "Outside the U.S."}
+    unit_name = "stores"
+    kpi_rules = (
+        SegmentsAddUp("units"),
+        PartsAddUp("units", ("units_company_operated", "units_licensed"), "company-operated + licensed = units"),
+        PartsAddUp(
+            "units_net_opened",
+            ("units_net_opened_company_operated", "units_net_opened_licensed"),
+            "company-operated + licensed = units net opened",
+        ),
+        # Transfers between segments and ownership types are inside the net figure; the company total is compared.
+        CountChange("units", ("units_net_opened",), name="net opened = change in units"),
+    )
+    guidance_labels = guidance.GUIDANCE_LABELS
+
+    def guidance_actuals(self, annual, metrics, kpis_annual) -> dict:  # pandas DataFrames
+        return guidance.guidance_actuals(kpis_annual)
 
     def extract_kpis(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         if pub.kind == "10-K":

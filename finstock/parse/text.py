@@ -8,19 +8,45 @@ a regular expression in stored texts and returns each hit with some context.
 
 from __future__ import annotations
 
+import functools
 import io
 import logging
 import re
 from collections.abc import Iterable
 
 import pandas as pd
-
-from .guidance import paragraphs
+from lxml import html
 
 PAGE_BREAK = "\f"
 DOCUMENT_COLUMNS = ["url", "kind", "source", "title", "period_end", "published", "pages", "chars", "text_path", "note"]
 SEARCH_COLUMNS = ["date", "kind", "title", "page", "snippet", "url"]
 SPARSE_CHARS_PER_PAGE = 200  # fewer on average: slides that are pictures
+_SPACE = re.compile(r"\s+")
+
+
+def paragraphs(content: bytes) -> list[str]:
+    """The text blocks of an HTML document in reading order (paragraphs, list items, innermost divs and cells).
+
+    Several readers look at the same document one after another (a release's KPIs, then its outlook); the last few
+    documents are kept parsed, so each is parsed once."""
+    return list(_paragraphs(content))
+
+
+@functools.lru_cache(maxsize=8)
+def _paragraphs(content: bytes) -> tuple[str, ...]:
+    tree = html.fromstring(content)
+    out = []
+    for el in tree.iter("p", "div", "li", "td"):
+        if el.tag in ("div", "td") and any(child.tag in ("p", "div", "table") for child in el):
+            continue
+        text = _SPACE.sub(" ", el.text_content().replace("\xa0", " ")).strip()
+        if text:
+            out.append(text)
+    return tuple(out)
+
+
+def is_pdf(content: bytes) -> bool:
+    return content.lstrip()[:5] == b"%PDF-"
 
 
 def document_text(content: bytes, name: str) -> list[str]:

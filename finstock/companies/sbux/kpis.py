@@ -8,9 +8,10 @@ import re
 from datetime import datetime
 
 from ...models import Publication
-from ...parse.guidance import paragraphs
 from ...parse.kpis import kpi_row
 from ...parse.tables import tables
+from ...parse.text import is_pdf, paragraphs
+from ...parse.words import DATE, NUMBER_PATTERN, first_date, number
 
 _DATE = r"((?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4})"
 _N = r"([\d,]{5,9})"
@@ -24,10 +25,6 @@ _US = re.compile(rf"In the {_COUNTRY}, Starbucks employed approximately {_N} peo
 _OUTSIDE = re.compile(rf"Approximately {_N} employees were employed outside (?:of )?the {_COUNTRY}", re.IGNORECASE)
 
 
-def _iso(day: str) -> str:
-    return datetime.strptime(day, "%B %d, %Y").date().isoformat()
-
-
 def employees(pub: Publication, content: bytes, fye_month: int = 9) -> list[dict]:
     """People employed at the fiscal year end, worldwide and split U.S. / outside the U.S., from Item 1 of the 10-K
     ("As of September 28, 2025, Starbucks employed approximately 381,000 people worldwide. In the U.S., Starbucks
@@ -38,7 +35,7 @@ def employees(pub: Publication, content: bytes, fye_month: int = 9) -> list[dict
         if not m:
             continue
         day, total = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
-        end = _iso(day)
+        end = first_date(day)
         note = m.group(0)[:300]
         rows = [
             kpi_row(
@@ -65,11 +62,6 @@ def employees(pub: Publication, content: bytes, fye_month: int = 9) -> list[dict
 
 # --- The quarterly earnings release (8-K exhibit 99.1) ---------------------------------------------------------------
 
-_MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
-_DAY = re.compile(
-    rf"(?<![A-Za-z])({_MONTHS})[a-z]*\.? ?(\d{{1,2}}), ?(\d{{4}})"  # Sep 28, 2025 / January 1,2012 / Sept 30,
-    rf"|(?<!\d)(\d{{1,2}})-({_MONTHS})-(\d\d)(?!\d)"  # 27-Dec-09
-)
 # Period words in a table header, in column order -> months covered.
 _SPAN = re.compile(
     r"(quarter|(?:13|14)[- ]weeks?|(?:26|27)[- ]weeks?|two quarters|six months|(?:39|40)[- ]weeks?|three quarters"
@@ -114,12 +106,12 @@ KPI_LABELS = {
     "comparable_sales": "Change in comparable store sales (company-operated stores open 13 months or longer)",
     "comparable_transactions": "Change in comparable transactions",
     "comparable_ticket": "Change in comparable average ticket",
-    "stores": "Stores open at period end",
-    "stores_company_operated": "Company-operated stores open at period end",
-    "stores_licensed": "Licensed stores open at period end",
-    "stores_net_opened": "Net stores opened/(closed) and transferred during the period",
-    "stores_net_opened_company_operated": "Net company-operated stores opened/(closed) and transferred",
-    "stores_net_opened_licensed": "Net licensed stores opened/(closed) and transferred",
+    "units": "Units (stores) open at period end",
+    "units_company_operated": "Units (stores) open at period end, company-operated",
+    "units_licensed": "Units (stores) open at period end, licensed",
+    "units_net_opened": "Net units (stores) opened/(closed) and transferred during the period",
+    "units_net_opened_company_operated": "Net units (stores) opened/(closed) and transferred, company-operated",
+    "units_net_opened_licensed": "Net units (stores) opened/(closed) and transferred, licensed",
 }
 
 
@@ -130,16 +122,6 @@ def segment_of(name: str) -> str | None:
         if re.fullmatch(pattern, name):
             return key
     return None
-
-
-def _date(text: str) -> str | None:
-    if not (m := _DAY.search(text)):
-        return None
-    if m.group(1):
-        month, day, year = m.group(1), int(m.group(2)), int(m.group(3))
-    else:
-        day, month, year = int(m.group(4)), m.group(5), 2000 + int(m.group(6))
-    return datetime.strptime(f"{month[:3]} {day} {year}", "%b %d %Y").date().isoformat()
 
 
 def _months(word: str) -> int | None:
@@ -163,13 +145,9 @@ def _pct(value: float | None) -> float | None:
     return None if value is None else round(value / 100, 6)
 
 
-def _is_pdf(content: bytes) -> bool:
-    return content.lstrip()[:5] == b"%PDF-"
-
-
 def release(pub: Publication, content: bytes, fye_month: int = 9) -> tuple[list[dict], list[str]]:
     """Comparable sales (with transactions and ticket) by segment, and the store data table, from one release."""
-    if _is_pdf(content):
+    if is_pdf(content):
         return [], []  # the IR site's PDF copies of the releases filed on EDGAR
 
     found = tables(content)
@@ -190,14 +168,14 @@ _RESULTS = re.compile(r"(Segment Results|Supplemental Data)(?: \(\d\))?\s*$")
 _SUMMARY = re.compile(r"(Summary|Financial Results)\s*$")
 
 
-def _comparable(pub: Publication, table, fye_month: int) -> list[dict | None]:  # noqa: ANN001 - parse.tables.Table
+def _comparable(pub: Publication, table, fye_month: int) -> list[dict | None]:  # table: parse.tables.Table
     text = table.text
     if not _COMPS.search(text) or text.lstrip().startswith(("•", "¡")):
         return []
     context = table.context.rstrip(" -0123456789")
     spans = [s for s in _spans(" ".join(r.text for r in table.rows[:3])) if s]
     months = spans[0] if spans else None
-    end = _date(" ".join(r.text for r in table.rows[:4]))
+    end = first_date(" ".join(r.text for r in table.rows[:4]))
     if not months or not end:
         return []
     out: list[dict | None] = []
@@ -259,7 +237,7 @@ def _near(day: str, period_end: str | None, days: int = 8) -> bool:
     return abs((datetime.fromisoformat(day) - datetime.fromisoformat(period_end)).days) <= days
 
 
-def _store_data(pub: Publication, table, fye_month: int, release_end: str | None) -> list[dict | None]:  # noqa: ANN001
+def _store_data(pub: Publication, table, fye_month: int, release_end: str | None) -> list[dict | None]:
     """ "Store Data": net stores opened/(closed) and transferred in the quarter (and year to date), and stores open at
     the period end, by segment and by company-operated / licensed. From fiscal 2026 they are "coffeehouses".
     The tables of the 2006 monthly sales releases (17, 30 or 43 weeks, no prior-year column) are left out."""
@@ -269,7 +247,7 @@ def _store_data(pub: Publication, table, fye_month: int, release_end: str | None
     if first is None:
         return []
     header = " ".join(r.text for r in table.rows[:first])
-    end = _date(header)
+    end = first_date(header)
     if not end or not _near(end, pub.period_end):
         end = release_end  # the date is split over two header rows ("April 3, | March 28," / "2005 | 2004")
     columns = re.split(r"opened", header, maxsplit=1)[-1]  # not the heading ("Fiscal Fourth Quarter 2011 Store Data")
@@ -306,16 +284,14 @@ def _store_data(pub: Publication, table, fye_month: int, release_end: str | None
             continue
         values = list(row.values)
         note = row.text[:200]
-        out.append(
-            kpi_row(pub, f"stores{kind}", section, values[-2], "count", end, None, "store_data", fye_month, note)
-        )
+        out.append(kpi_row(pub, f"units{kind}", section, values[-2], "count", end, None, "store_data", fye_month, note))
         flows = values[:-2][::2]  # current-period column of each pair
         for months, value in zip(spans, flows, strict=False):
             if months:
                 out.append(
                     kpi_row(
                         pub,
-                        f"stores_net_opened{kind}",
+                        f"units_net_opened{kind}",
                         section,
                         value,
                         "count",
@@ -331,35 +307,7 @@ def _store_data(pub: Publication, table, fye_month: int, release_end: str | None
 
 # --- Comparable sales stated in prose (releases before fiscal 2010; the global figure from fiscal 2019) -------------
 
-_WORDS = {
-    w: i
-    for i, w in enumerate(
-        [
-            "zero",
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-            "eleven",
-            "twelve",
-            "thirteen",
-            "fourteen",
-            "fifteen",
-            "sixteen",
-            "seventeen",
-            "eighteen",
-            "nineteen",
-            "twenty",
-        ]
-    )
-}
-_NUM = r"(\d+(?:\.\d+)?|" + "|".join(sorted(_WORDS, key=len, reverse=True)) + r")"
+_NUM = rf"(\d+(?:\.\d+)?|{NUMBER_PATTERN})"
 _PCT = rf"(?:negative |positive )?{_NUM}(?: |-)?(?:percent|%)"
 _UP = r"increased|increase|grew|growth|rose|rise|up|were up|improved"
 _DOWN = r"declined|decline|decreased|decrease|contracted|down|were down|negative"
@@ -405,7 +353,7 @@ _SEGMENT_WORDS = (
 
 
 def _value(word: str) -> float:
-    return float(_WORDS.get(word.lower(), word) if word.lower() in _WORDS else word)
+    return number(word)
 
 
 def _signed(match: re.Match, text: str) -> float:
@@ -425,8 +373,8 @@ def fiscal_end(pub: Publication, text: str) -> str | None:
         return None
     target = datetime.fromisoformat(pub.period_end)
     best = None
-    for m in _DAY.finditer(text):
-        day = _date(m.group(0))
+    for m in DATE.finditer(text):
+        day = first_date(m.group(0))
         if day and abs((datetime.fromisoformat(day) - target).days) <= 8:
             if best is None or abs((datetime.fromisoformat(day) - target).days) < best[0]:
                 best = (abs((datetime.fromisoformat(day) - target).days), day)

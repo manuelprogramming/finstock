@@ -34,9 +34,9 @@ import calendar
 import re
 
 from ...models import Publication
-from ...parse.guidance import paragraphs
 from ...parse.kpis import kpi_row, year_before
 from ...parse.tables import Row, Table, tables
+from ...parse.text import paragraphs
 
 SECTIONS = (  # heading in the text above a table -> section; the heading closest to the table wins
     # Tables read by no reader; named so that they are not taken for the continuation of the table above.
@@ -91,11 +91,11 @@ KPI_LABELS = {  # also the display order
     "systemwide_sales_growth_cc": "Systemwide sales growth (constant currency)",
     "franchised_sales": "Franchised sales",
     **{f"franchised_sales_{key}": f"Franchised sales ({key.replace('_', ' ')})" for key, _ in OWNERSHIP},
-    "restaurants": "Restaurants",
-    **{f"restaurants_{key}": f"Restaurants ({key.replace('_', ' ')})" for key, _ in OWNERSHIP},
+    "units": "Units (restaurants)",
+    **{f"units_{key}": f"Units (restaurants), {key.replace('_', ' ')}" for key, _ in OWNERSHIP},
     "countries": "Countries",
-    "restaurant_openings": "Restaurants opened",
-    "restaurant_closings": "Restaurants closed",
+    "units_opened": "Units (restaurants) opened",
+    "units_closed": "Units (restaurants) closed",
     "employees": "Employees (Company and Company-operated restaurants)",
     "revenue": "Revenues",
     "restaurant_revenues": "Franchised revenues + company-operated sales",
@@ -458,15 +458,15 @@ class _Reader:
             elif by_type:
                 kind = ownership(label)
                 if kind:
-                    kpi, key = f"restaurants_{kind}", group
+                    kpi, key = f"units_{kind}", group
                 elif seg is not None:
-                    kpi, key = "restaurants", seg
+                    kpi, key = "units", seg
                 else:
                     continue
             elif seg is not None and (label.lower().startswith("total") or group is None or seg == "total"):
-                kpi, key = "restaurants", seg
+                kpi, key = "units", seg
             elif group is not None and label.lower() != "other":  # "Other" changes with the countries listed
-                kpi, key = "restaurants", f"{group}/{label}"
+                kpi, key = "units", f"{group}/{label}"
             else:
                 continue
             if key is None:
@@ -543,7 +543,7 @@ def openings(pub: Publication, content: bytes, fye_month: int = 12) -> list[dict
                 continue
             seen.add(year)
             end = f"{year}-{fye_month:02d}-{calendar.monthrange(int(year), fye_month)[1]:02d}"
-            for kpi, value in (("restaurant_openings", opened), ("restaurant_closings", closed)):
+            for kpi, value in (("units_opened", opened), ("units_closed", closed)):
                 row = kpi_row(
                     pub, kpi, "total", float(value), "count", end, 12, "10-K text", fye_month, note=m.group(0)[:300]
                 )

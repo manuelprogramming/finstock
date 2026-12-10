@@ -7,8 +7,10 @@ import pytest
 from test_kpis import doc, pub
 
 from finstock import validate
+from finstock.companies.mcd import checks as mcd_checks
 from finstock.companies.mcd import guidance as mcd
 from finstock.parse import guidance as g
+from finstock.rules import CountChange
 
 OUTLOOK_Q4 = doc(
     "<p>Outlook</p>",  # an earlier mention, e.g. in a table of contents
@@ -68,7 +70,7 @@ def test_outlook_section():
     assert got["sga_pct_systemwide"] == (2025, 0.022, 0.022)
     assert got["interest_expense_growth"] == (2025, -0.03, -0.01)
     assert got["unit_growth_contribution"][:2] == (2025, 0.02) and math.isnan(got["unit_growth_contribution"][2])
-    assert got["restaurant_openings"] == (2025, 2200, 2200)
+    assert got["units_opened"] == (2025, 2200, 2200)
     assert len(rows) == 8  # nothing from after the section
 
 
@@ -80,7 +82,7 @@ def test_year_from_the_section_not_the_introduction():
         "<p>Cautionary Statement</p>",
     )
     rows, _ = mcd.extract(pub("2014-03-31"), content)
-    assert [(r["item"], r["fy"]) for r in rows] == [("net_restaurant_additions", 2014)]
+    assert [(r["item"], r["fy"]) for r in rows] == [("units_net_opened", 2014)]
 
 
 def test_compare_with_actuals():
@@ -112,13 +114,13 @@ def test_actuals_from_statements():
     metrics = pd.DataFrame({"FY2023": [0.2], "FY2024": [0.21]}, index=["tax_rate"])
     kpis = pd.DataFrame(
         {"FY2023": [1.2e11, 41800], "FY2024": [1.2e11, 43400]},
-        index=pd.MultiIndex.from_tuples([("franchised_sales", "total"), ("restaurants", "total")]),
+        index=pd.MultiIndex.from_tuples([("franchised_sales", "total"), ("units", "total")]),
     )
-    out = g.actuals(annual, metrics, kpis)
+    out = g.actuals(annual, metrics, kpis, mcd_checks.guidance_actuals(annual, kpis))
     assert out.loc["capex", 2024] == 2.775e9
     assert out.loc["interest_expense_growth", 2024] == pytest.approx(0.1)
     assert out.loc["sga_pct_systemwide", 2024] == pytest.approx(2.9e9 / 1.3e11)
-    assert out.loc["net_restaurant_additions", 2024] == 1600
+    assert out.loc["units_net_opened", 2024] == 1600
 
 
 def test_guidance_checks():
@@ -146,10 +148,10 @@ def test_openings_from_the_10k():
     )
     p = pub("2014-12-31")
     rows = {(r["kpi"], r["fy"]): r["value"] for r in kpis.openings(p, content)}
-    assert rows[("restaurant_openings", 2014)] == 1316
-    assert rows[("restaurant_closings", 2014)] == 487
-    assert rows[("restaurant_openings", 2013)] == 1438
-    assert rows[("restaurant_openings", 2018)] == 1081
+    assert rows[("units_opened", 2014)] == 1316
+    assert rows[("units_closed", 2014)] == 487
+    assert rows[("units_opened", 2013)] == 1438
+    assert rows[("units_opened", 2018)] == 1081
 
 
 def test_sga_growth_from_the_text():
@@ -187,15 +189,15 @@ def test_openings_and_unit_growth_actuals():
         index=pd.MultiIndex.from_tuples(
             [
                 ("franchised_sales", "total"),
-                ("restaurants", "total"),
-                ("restaurant_openings", "total"),
+                ("units", "total"),
+                ("units_opened", "total"),
                 ("systemwide_sales_growth_cc", "total"),
                 ("comparable_sales", "total"),
             ]
         ),
     )
-    out = g.actuals(pd.DataFrame(), pd.DataFrame(), kpis)
-    assert out.loc["restaurant_openings", 2024] == 2116
+    out = g.actuals(pd.DataFrame(), pd.DataFrame(), kpis, mcd_checks.guidance_actuals(pd.DataFrame(), kpis))
+    assert out.loc["units_opened", 2024] == 2116
     assert out.loc["unit_growth_contribution", 2024] == pytest.approx(0.021)
     # derived from whole-percent growth: a point away still counts as within
     guidance = g.guidance_table(
@@ -219,11 +221,11 @@ def test_openings_less_closings_check():
 
     kpis = pd.DataFrame(
         [
-            kpi("restaurants", 36258, "2013-12-31", None),
-            kpi("restaurants", 36258 + 829, "2014-12-31", None),
-            kpi("restaurant_openings", 1316, "2014-12-31", 12),
-            kpi("restaurant_closings", 487, "2014-12-31", 12),
+            kpi("units", 36258, "2013-12-31", None),
+            kpi("units", 36258 + 829, "2014-12-31", None),
+            kpi("units_opened", 1316, "2014-12-31", 12),
+            kpi("units_closed", 487, "2014-12-31", 12),
         ]
     )
-    (check,) = validate._openings_checks(kpis)
+    (check,) = validate.kpi_checks(kpis, [r for r in mcd_checks.KPI_RULES if isinstance(r, CountChange)])
     assert check.status == "ok"

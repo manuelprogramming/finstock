@@ -184,9 +184,12 @@ def get_guidance_vs_actual(ticker: str, root: str | Path | None = None) -> pd.Da
     guidance = load_guidance(ticker, root)
     if guidance.empty:
         return pd.DataFrame()
+    plugin = get_plugin(ticker)
     kpis = kpi_tables.wide(load_kpis(ticker, root), "annual")
-    actual = guidance_tables.actuals(get_financials(ticker, "annual", root), get_metrics(ticker, "annual", root), kpis)
-    return guidance_tables.compare(guidance, actual)
+    annual, metrics = get_financials(ticker, "annual", root), get_metrics(ticker, "annual", root)
+    actual = guidance_tables.actuals(annual, metrics, kpis, plugin.guidance_actuals(annual, metrics, kpis))
+    order = guidance_tables.guidance_labels(plugin.unit_name, plugin.guidance_labels)
+    return guidance_tables.compare(guidance, actual, order)
 
 
 def get_documents(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
@@ -258,8 +261,15 @@ def labels(ticker: str) -> dict[str, str]:
         | analysis.METRIC_LABELS
         | plugin.extra_labels
         | market.VALUATION_LABELS
-        | guidance_tables.GUIDANCE_LABELS
         | notes.NOTE_METRIC_LABELS
     )
-    # KPI keys that are also statement concepts ("revenue" read from a release) keep the statement label.
-    return out | {k: v for k, v in (plugin.kpi_labels | plugin.segment_labels).items() if k not in out}
+    # KPI keys that are also statement concepts ("revenue" read from a release) keep the statement label, and
+    # guidance items that are also KPIs ("units") keep the KPI label; `show --guidance` uses guidance_labels.
+    out |= {k: v for k, v in (plugin.kpi_labels | plugin.segment_labels).items() if k not in out}
+    return out | {k: v for k, v in guidance_labels(ticker).items() if k not in out}
+
+
+def guidance_labels(ticker: str) -> dict[str, str]:
+    """Labels of the guidance items: the common ones (with the company's word for its units) and its own."""
+    plugin = get_plugin(ticker)
+    return guidance_tables.guidance_labels(plugin.unit_name, plugin.guidance_labels)

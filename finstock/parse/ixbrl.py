@@ -15,6 +15,7 @@ from datetime import date
 from lxml import etree
 
 from ..models import RawFact
+from .words import NUMBER_WORDS
 
 NS = {
     "ix": "http://www.xbrl.org/2013/inlineXBRL",
@@ -24,24 +25,7 @@ NS = {
 _XSI_NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 
 # ixt-sec:numwordsen covers words like "no", "none", "one" ... "ten" written instead of digits.
-_WORDS = {
-    "no": 0,
-    "none": 0,
-    "zero": 0,
-    "nil": 0,
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-    "ten": 10,
-    "eleven": 11,
-    "twelve": 12,
-}
+_WORDS = {**NUMBER_WORDS, "no": 0, "none": 0, "nil": 0}
 _DASHES = {"-", "—", "–", "−", ""}
 
 

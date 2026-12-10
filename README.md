@@ -16,7 +16,7 @@ uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/r
 uv run finstock crawl MCD --source edgar-8k --since 2016-01-01   # earnings releases, investor updates (8-K exhibits)
 uv run finstock crawl MCD --source wayback     # IR documents (decks, annual reports) via the Wayback Machine
 uv run finstock import MCD ~/Downloads/deck.pdf --url <where it came from>   # a document downloaded by hand
-uv run finstock extract MCD                    # XBRL -> facts.csv + segments.csv, release KPIs -> kpis.csv
+uv run finstock extract MCD                    # XBRL -> facts.csv + segments.csv, release KPIs -> kpis.csv (--changes)
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
@@ -40,7 +40,7 @@ api.get_financials("MCD")  # concept x fiscal year (FY2007..FY2025)
 api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
 api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, ...
 api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
-api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sales growth, restaurant counts, ...
+api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sales growth, unit counts, ...
 api.get_kpi_facts("MCD")  # every KPI value with its source document and filing date
 api.get_segments("MCD")  # (concept, segment) x year: revenue, operating income and margin, capex, assets, ...
 api.get_segment_facts("MCD")  # every segment value with its source filing
@@ -96,16 +96,21 @@ finstock/
   cli.py            finstock crawl | import | market | prices-import | extract | validate | show | search | list
   pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
   plugin.py         CompanyPlugin base class + concept mapping loader
+  rules.py          KPI relations a plugin declares for `validate` (segments / parts add up, flows explain a count)
   concepts.toml     canonical concepts -> US-GAAP tags (in order of preference)
   parse/            pure: ixbrl.py (inline XBRL and XBRL instances), normalize.py (statements), links.py,
                     tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables),
                     guidance.py (outlook ranges vs results), market.py (prices, rates, valuation),
-                    text.py (document text and search), notes.py (10-K schedules and note metrics)
+                    text.py (document text, paragraphs, search), notes.py (10-K schedules and note metrics),
+                    words.py (numbers and dates in words), changes.py (what an extract changed)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
-  validate.py       checks; analysis.py metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv,
-                    documents.csv + text/
+  validate/         pure checks, one module each: statements.py (identities, quarters, SEC cross-check, segments),
+                    kpis.py (plugin rules, restatements, release results), market.py, guidance.py, notes.py
+  analysis.py       metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
-                    kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees)
+                    kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees),
+                    guidance.py (outlook sentences, investor-update targets), checks.py (KPI rules, systemwide
+                    sales cross-check, its own guidance items)
   companies/sbux/   plugin.py (September year end, 2015 split, IR sitemap, known differences), mapping.toml,
                     kpis.py (release tables and prose: comparable sales, store data; 10-K text: employees),
                     guidance.py ("Fiscal 20XX Targets / Guidance" sections of the releases)
@@ -155,8 +160,8 @@ tables. `extract` reads them into `kpis.csv` next to `facts.csv`:
 | comparable sales growth (and guest counts where given) | segment | quarter, year-to-date |
 | systemwide sales growth, reported and in constant currency | segment | quarter, year-to-date |
 | franchised sales ($) | segment, ownership type | quarter, year-to-date |
-| restaurants | segment, country, ownership type | quarter end |
-| restaurants opened and closed (from the 10-K text) | company | year (2001 to today) |
+| units (restaurants): `units`, `units_franchised`, `units_company_operated`, ... | segment, country, ownership type | quarter end |
+| units (restaurants) opened and closed (`units_opened`, `units_closed`, from the 10-K text) | company | year (2001 to today) |
 | comparable sales, systemwide sales growth (monthly releases, 2007-2015) | segment | month |
 
 Each value keeps its document and filing date. Growth rates are fractions, sales in dollars. Segments keep their
@@ -425,8 +430,9 @@ Release KPIs (`kpis.csv`):
   ("comparable store sales growth of eight percent for the quarter", "Global comparable store sales increased 4%").
   Sentences about targets, a single month or a single week are left out. FY2008 Q2-Q3 have no figure: those releases
   give only "a mid-single-digit decline".
-- **Store data**: stores open at the period end and net stores opened (and transferred) in the quarter and year to
-  date, by segment and by company-operated or licensed ("coffeehouses" from FY2026), FY2004-FY2026. The checks:
+- **Store data**: units (stores) open at the period end (`units`, `units_company_operated`, `units_licensed`) and
+  net units opened (and transferred) in the quarter and year to date (`units_net_opened`, ...), by segment,
+  ("coffeehouses" from FY2026), FY2004-FY2026. The checks:
   segments add up to the total, company-operated plus licensed equals all stores, net openings in a year equal the
   change in the year-end count, and the four quarters add up to the year. All pass.
 - **Employees** from Item 1 of the 10-K, FY2002-FY2026: worldwide, U.S. and outside the U.S.
@@ -450,10 +456,27 @@ than 50% (the FY2013 Kraft arbitration charge, the pandemic, the FY2018 Nestlé 
 2. `mapping.toml`: company-specific tags (`<prefix>:...`) and overrides of `concepts.toml`.
 3. Import it in `registry._load_builtin`.
 4. Run `crawl`, `extract` and `validate`, then fix the mapping until validation is clean.
+5. Release KPIs and guidance: `extract_kpis` / `extract_guidance` return rows from `parse.kpis.kpi_row` and
+   `parse.guidance.guidance_row`. Readers of numbers and dates in words are in `parse/words.py`.
 
-Settings for companies unlike McDonald's: `fiscal_year_end_month` (and the same on `IrSite`), `splits` for stock
-splits since the first XBRL filing, `known_differences` for failures you have explained, and `IrSite.sitemap_urls`
-for IR sites whose listings need JavaScript.
+Everything company-specific stays in the plugin; the shared modules do not change for a new company:
+
+- `fiscal_year_end_month` (and the same on `IrSite`), `splits` for stock splits since the first XBRL filing,
+  `IrSite.sitemap_urls` for IR sites whose listings need JavaScript.
+- `unit_name`: what the company calls its units. Store and restaurant counts use the same KPI keys for every
+  company (`units`, `units_opened`, `units_closed`, `units_net_opened`, `units_company_operated`, `units_franchised`,
+  `units_licensed`), so they compare across companies; the labels say "Units (restaurants)" or "Units (stores)".
+- `kpi_rules` (`finstock.rules`): the relations `validate` checks, e.g. `PartsAddUp("units", ("units_franchised",
+  "units_company_operated"))`, `SegmentsAddUp("units")`, `CountChange("units", ("units_opened",), ("units_closed",))`.
+  `result_checks` does the same for segment results read from release tables; `extra_checks` takes checks no rule
+  expresses (McDonald's systemwide sales cross-check).
+- `guidance_labels`, `guidance_ranges` and `guidance_actuals`: the company's own guidance items, next to the common
+  ones (capex, tax rate, margins, revenue growth, EPS, comparable sales, unit counts) in `parse/guidance.py`.
+- `known_differences` for failures you have explained.
+
+`extract` compares every table it writes with the one it replaces and prints what changed (`--changes` lists each
+value). After a change to a shared parser, rerun `extract` for every company: a regression shows there, since the
+data itself is not in the repository.
 
 Non-US companies: EU issuers publish ESEF annual reports as inline XBRL, so `parse/ixbrl.py` applies unchanged.
 Only the source (`ir` or a filings.xbrl.org adapter) and an IFRS concept mapping are new.

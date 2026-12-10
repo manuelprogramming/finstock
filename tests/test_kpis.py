@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from finstock import api, cli, pipeline, validate
+from finstock.companies.mcd import checks as mcd_checks
 from finstock.companies.mcd import kpis as mcd
 from finstock.crawl.archive import Archive
 from finstock.models import Publication, PublicationRef
@@ -130,13 +131,13 @@ def test_current_layout():
     assert v[("franchised_sales", "us", 3, "2026-09-30")] == 13_582e6
     assert v[("franchised_sales", "total", 9, "2025-09-30")] == 95_656e6
     assert v[("franchised_sales_foreign_affiliated", "total", 3, "2026-09-30")] == 3_832e6
-    assert v[("restaurants", "us", None, "2026-09-30")] == 13_821
-    assert v[("restaurants", "iom/France", None, "2025-09-30")] == 1_617
-    assert v[("restaurants", "idl", None, "2026-09-30")] == 21_747
-    assert v[("restaurants", "total", None, "2026-09-30")] == 46_554
+    assert v[("units", "us", None, "2026-09-30")] == 13_821
+    assert v[("units", "iom/France", None, "2025-09-30")] == 1_617
+    assert v[("units", "idl", None, "2026-09-30")] == 21_747
+    assert v[("units", "total", None, "2026-09-30")] == 46_554
     assert v[("countries", "total", None, "2026-09-30")] == 114
-    assert v[("restaurants_company_operated", "us", None, "2025-09-30")] == 667
-    assert v[("restaurants_franchised", "total", None, "2026-09-30")] == 44_630
+    assert v[("units_company_operated", "us", None, "2025-09-30")] == 667
+    assert v[("units_franchised", "total", None, "2026-09-30")] == 44_630
     assert not any("Other" in r["segment"] for r in rows)
     starts = {r["start"] for r in rows if r["months"] == 9}
     assert starts == {"2026-01-01", "2025-01-01"}
@@ -253,16 +254,16 @@ def test_wide_and_checks():
     table_ = kpis.kpi_table(rows)
     q = kpis.wide(table_, "quarterly")
     assert q.loc[("comparable_sales", "us"), "2026Q3"] == -0.002
-    assert q.loc[("restaurants", "total"), "2025Q3"] == 44_599
+    assert q.loc[("units", "total"), "2025Q3"] == 44_599
     assert kpis.wide(table_, "annual").empty  # no 12-month values or year-end counts in a Q3 report
-    checks = validate.kpi_checks(table_)
+    checks = validate.kpi_checks(table_, mcd_checks.KPI_RULES)
     assert checks and all(c.status == "ok" for c in checks)
     names = {c.name for c in checks}
-    assert {"segments add up (restaurants)", "segments add up (franchised sales)"} <= names
-    assert "franchised + company-operated = restaurants (total)" in names
+    assert {"segments add up (units)", "segments add up (franchised sales)"} <= names
+    assert "franchised + company-operated = units (total)" in names
     broken = table_.copy()
-    broken.loc[(broken["kpi"] == "restaurants") & (broken["segment"] == "us"), "value"] = 13_000
-    assert any(c.status == "fail" for c in validate.kpi_checks(broken))
+    broken.loc[(broken["kpi"] == "units") & (broken["segment"] == "us"), "value"] = 13_000
+    assert any(c.status == "fail" for c in validate.kpi_checks(broken, mcd_checks.KPI_RULES))
 
 
 def test_systemwide_crosscheck_against_statements():
@@ -277,7 +278,7 @@ def test_systemwide_crosscheck_against_statements():
             "value": [2_480e6, 2_563e6],
         }
     )
-    check = [c for c in validate.kpi_checks(table_, facts) if c.name.startswith("systemwide")]
+    check = mcd_checks.systemwide_crosscheck(table_, facts)
     assert len(check) == 1 and check[0].status == "ok" and "4.0% computed" in check[0].detail
 
 

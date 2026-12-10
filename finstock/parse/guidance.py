@@ -22,33 +22,30 @@ from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
-from lxml import html
 
 from ..models import Publication
 
 GUIDANCE_COLUMNS = ["item", "fy", "low", "high", "unit", "qualifier", "text", "report_end", "form", "filed", "url"]
-GUIDANCE_LABELS = {
+GUIDANCE_LABELS = {  # items every company may guide on; plugins add their own (CompanyPlugin.guidance_labels)
     "capex": "Capital expenditures",
     "tax_rate": "Effective tax rate",
     "operating_margin": "Operating margin",
     "fcf_conversion": "Free cash flow conversion (FCF / net income)",
-    "sga_growth_cc": "SG&A growth (constant currency)",
-    "sga_pct_systemwide": "SG&A as % of systemwide sales",
     "interest_expense_growth": "Interest expense growth",
-    "net_restaurant_additions": "Net restaurant additions",
-    "net_unit_growth": "Net restaurant unit growth",
-    "restaurants": "Restaurants (year end)",
-    "restaurant_openings": "Restaurant openings",
-    "unit_growth_contribution": "Net unit growth contribution to systemwide sales growth (cc)",
-    # eps_diluted and comparable_sales keep the statement / KPI label of the same key
     "revenue_growth": "Revenue growth",
-    "comparable_sales_us": "Comparable sales growth (U.S.)",
-    "comparable_sales_north_america": "Comparable sales growth (North America)",
-    "comparable_sales_americas": "Comparable sales growth (Americas)",
-    "comparable_sales_china": "Comparable sales growth (China)",
-    "comparable_sales_international": "Comparable sales growth (International)",
-    "net_new_stores": "Net new stores (global)",
+    # eps_diluted and comparable_sales keep the statement / KPI label of the same key
+    "units_net_opened": "Net units ({unit}) opened",
+    "net_unit_growth": "Net unit growth ({unit})",
+    "units": "Units ({unit}) at year end",
+    "units_opened": "Units ({unit}) opened",
 }
+
+
+def guidance_labels(unit_name: str = "units", extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Labels of the guidance items, the common ones first, with the company's word for its units."""
+    return {k: v.format(unit=unit_name) for k, v in GUIDANCE_LABELS.items()} | (extra or {})
+
+
 # Differences within these count as meeting a point estimate ("about 45%", "approximately $2.4 billion").
 TOLERANCE = {"pure": 0.005, "usd": 0.025, "count": 0.05, "usd/shares": 0.005}  # pure: absolute; usd, count: relative
 # Actuals derived from rounded figures get more room: systemwide growth is reported in whole percents.
@@ -57,19 +54,6 @@ ITEM_TOLERANCE = {"unit_growth_contribution": 0.01}
 _NUM = r"(\d[\d,]*(?:\.\d+)?)"
 _DASH = r"\s*(?:-|–|—|to|and)\s*"
 _WORDS = {"low": (0, 3), "mid": (4, 6), "high": (7, 9)}
-
-
-def paragraphs(content: bytes) -> list[str]:
-    """The text blocks of an HTML document in reading order (paragraphs, list items, innermost divs and cells)."""
-    tree = html.fromstring(content)
-    out = []
-    for el in tree.iter("p", "div", "li", "td"):
-        if el.tag in ("div", "td") and any(child.tag in ("p", "div", "table") for child in el):
-            continue
-        text = re.sub(r"\s+", " ", el.text_content().replace("\xa0", " ")).strip()
-        if text:
-            out.append(text)
-    return out
 
 
 def section(paras: list[str], heading: str, stop: str) -> list[str]:
@@ -193,30 +177,18 @@ def guidance_table(rows: Iterable[dict]) -> pd.DataFrame:
 # --- against the reported results ----------------------------------------------------------------------------------
 
 
-COMPARABLE_SEGMENTS = ("us", "north_america", "americas", "china", "international")
-
-
-def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFrame) -> pd.DataFrame:
-    """The reported value of each guidance item, item x FY, from the annual statements, metrics and release KPIs."""
-
-    def row(df: pd.DataFrame, key) -> pd.Series:
-        return df.loc[key] if key in df.index else pd.Series(dtype=float)
-
-    franchised = row(kpis_annual, ("franchised_sales", "total"))
-    systemwide = franchised + row(annual, "company_operated_sales").reindex(franchised.index)
-    restaurants = row(kpis_annual, ("restaurants", "total"))
-    # Systemwide sales growth in constant currencies is comparable sales plus net unit expansion (and small effects
-    # such as a leap day): the difference approximates what new restaurants contributed.
-    unit_growth = row(kpis_annual, ("systemwide_sales_growth_cc", "total")) - row(
-        kpis_annual, ("comparable_sales", "total")
-    )
-    interest = row(annual, "interest_expense")
-    revenue = row(annual, "revenue")
-    stores = {f"comparable_sales_{seg}": row(kpis_annual, ("comparable_sales", seg)) for seg in COMPARABLE_SEGMENTS}
+def actuals(
+    annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFrame, extra: dict | None = None
+) -> pd.DataFrame:
+    """The reported value of each guidance item, item x FY, from the annual statements, metrics and release KPIs;
+    ``extra``: the plugin's own items (CompanyPlugin.guidance_actuals)."""
+    units = row(kpis_annual, ("units", "total"))
+    net_opened = row(kpis_annual, ("units_net_opened", "total"))
+    if not len(net_opened):  # no reported net figure: the change in the year-end count
+        net_opened = units - units.shift(1)
+    revenue, interest = row(annual, "revenue"), row(annual, "interest_expense")
     out = {
-        **stores,
         "comparable_sales": row(kpis_annual, ("comparable_sales", "total")),
-        "net_new_stores": row(kpis_annual, ("stores_net_opened", "total")),
         "revenue_growth": (revenue / revenue.shift(1) - 1).round(4),
         "eps_diluted": row(annual, "eps_diluted"),
         "capex": row(annual, "capex"),
@@ -224,17 +196,20 @@ def actuals(annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFra
         "operating_margin": row(metrics, "operating_margin"),
         "fcf_conversion": row(metrics, "fcf_conversion"),
         "interest_expense_growth": interest / interest.shift(1) - 1,
-        "sga_growth_cc": row(kpis_annual, ("sga_growth_cc", "total")),
-        "sga_pct_systemwide": row(annual, "sga").reindex(systemwide.index) / systemwide,
-        "net_restaurant_additions": restaurants - restaurants.shift(1),
-        "net_unit_growth": (restaurants / restaurants.shift(1) - 1).round(4),
-        "restaurants": restaurants,
-        "restaurant_openings": row(kpis_annual, ("restaurant_openings", "total")),
-        "unit_growth_contribution": unit_growth.round(4),
+        "units": units,
+        "units_opened": row(kpis_annual, ("units_opened", "total")),
+        "units_net_opened": net_opened,
+        "net_unit_growth": (units / units.shift(1) - 1).round(4),
+        **(extra or {}),
     }
     frame = pd.DataFrame({k: v for k, v in out.items() if len(v)}).T
     frame.columns = [int(str(c)[2:]) for c in frame.columns]  # "FY2025" -> 2025
     return frame
+
+
+def row(df: pd.DataFrame, key: object) -> pd.Series:
+    """One row of a wide table (statements, metrics, KPIs), empty when the table does not have it."""
+    return df.loc[key] if key in df.index else pd.Series(dtype=float)
 
 
 def _within(value: float, low: float, high: float, unit: str, item: str = "") -> str:
@@ -250,9 +225,9 @@ def _within(value: float, low: float, high: float, unit: str, item: str = "") ->
     return "within"
 
 
-def compare(guidance: pd.DataFrame, actual: pd.DataFrame) -> pd.DataFrame:
+def compare(guidance: pd.DataFrame, actual: pd.DataFrame, order: Iterable[str] = GUIDANCE_LABELS) -> pd.DataFrame:
     """One row per item and target year: the first and the latest guidance, how often it was stated, the reported
-    value and whether it fell within the latest (and the first) range."""
+    value and whether it fell within the latest (and the first) range; items in ``order`` (labels) first."""
     rows = []
     for (item, fy), g in guidance.groupby(["item", "fy"], sort=False):
         first, last = g.iloc[0], g.iloc[-1]
@@ -276,8 +251,8 @@ def compare(guidance: pd.DataFrame, actual: pd.DataFrame) -> pd.DataFrame:
                 "vs_first": _within(value, first["low"], first["high"], first["unit"], item),
             }
         )
-    order = {k: i for i, k in enumerate(GUIDANCE_LABELS)}
+    rank = {k: i for i, k in enumerate(order)}
     df = pd.DataFrame(rows)
     if df.empty:
         return df
-    return df.sort_values(["item", "fy"], key=lambda s: s.map(order) if s.name == "item" else s).reset_index(drop=True)
+    return df.sort_values(["item", "fy"], key=lambda s: s.map(rank) if s.name == "item" else s).reset_index(drop=True)

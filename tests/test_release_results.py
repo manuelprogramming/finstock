@@ -4,6 +4,7 @@ import pandas as pd
 from test_kpis import doc, pub, table
 
 from finstock import validate
+from finstock.companies.mcd import checks as mcd_checks
 from finstock.companies.mcd import kpis as mcd
 from finstock.parse import kpis
 
@@ -156,7 +157,7 @@ def test_release_result_checks():
         ]
     )
     segments = pd.DataFrame(columns=["segment", "concept", "end", "months", "value", "filed"])
-    checks = validate.release_result_checks(table_, facts, segments)
+    checks = validate.release_result_checks(table_, facts, segments, mcd_checks.RESULT_CHECKS)
     by_name = {}
     for c in checks:
         by_name.setdefault(c.name, []).append(c.status)

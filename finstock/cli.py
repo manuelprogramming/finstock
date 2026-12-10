@@ -117,6 +117,12 @@ def cmd_extract(args: argparse.Namespace) -> int:
     scaled = table[table["note"].str.startswith("scaled")]
     if len(scaled):
         print(f"repaired {len(scaled)} values with filing errors (see the 'note' column in facts.csv)")
+    if rep.changes and not any(rep.changes):
+        print("no changes since the last extract")
+    for c in filter(None, rep.changes):
+        print(f"changed since the last extract: {c.summary()}" + ("" if args.changes else " (--changes lists them)"))
+        for line in c.lines() if args.changes else []:
+            print(f"  {line}")
     return 0
 
 
@@ -141,11 +147,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
         + validate.outlier_checks(annual)
     )
     kpis = load_kpis(args.ticker, args.data)
-    checks += validate.kpi_checks(kpis, facts)
+    checks += validate.kpi_checks(kpis, plugin.kpi_rules) + plugin.extra_checks(kpis, facts)
     segments = load_segments(args.ticker, args.data)
     checks += validate.segment_checks(segments, facts)
-    checks += validate.release_result_checks(kpis, facts, segments)
-    checks += validate.guidance_checks(load_guidance(args.ticker, args.data))
+    checks += validate.release_result_checks(kpis, facts, segments, plugin.result_checks)
+    checks += validate.guidance_checks(load_guidance(args.ticker, args.data), plugin.guidance_ranges)
     note_concepts = {k: c for k, c in concepts.items() if c.statement in NOTE_STATEMENTS}
     note_wide = normalize.annual(facts[facts["concept"].isin(note_concepts)], note_concepts)
     is_schedule = note_wide.index.map(lambda k: concepts[k].statement == "schedule") if len(note_wide) else []
@@ -155,9 +161,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         note_wide[is_schedule] if len(note_wide) else note_wide,
         notes.text_schedule(kpis),
     )
-    checks += validate.market_checks(
-        load_prices(args.ticker, args.data), load_rates(args.data), facts, plugin.fiscal_year_end_month
-    )
+    checks += validate.market_checks(load_prices(args.ticker, args.data), load_rates(args.data), facts)
     if args.edgar and plugin.sec_cik:
         try:
             cf = edgar.company_facts(Fetcher(), plugin.sec_cik)
@@ -228,7 +232,9 @@ def cmd_show(args: argparse.Namespace) -> int:
         print_notes(args.ticker, labels, statements, args)
     if args.guidance:
         print()
-        print_guidance(api.get_guidance_vs_actual(args.ticker, args.data), labels, args.last)
+        print_guidance(
+            api.get_guidance_vs_actual(args.ticker, args.data), labels | api.guidance_labels(args.ticker), args.last
+        )
     if args.valuation:
         print()
         valuation = api.get_valuation(args.ticker, freq, args.data)
@@ -401,6 +407,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("extract", help="parse archived filings into facts.csv")
     p.add_argument("ticker")
+    p.add_argument(
+        "--changes", action="store_true", help="list every value added, removed or changed since the last run"
+    )
     p.set_defaults(func=cmd_extract)
 
     p = sub.add_parser("validate", help="plausibility checks (and EDGAR cross-check)")

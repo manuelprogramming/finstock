@@ -101,16 +101,20 @@ def kpi_table(rows: Iterable[dict | None]) -> pd.DataFrame:
     df = df.sort_values(
         ["kpi", "segment", "_start", "end", "filed", "_comparison"], ascending=[True, True, True, True, False, True]
     )
-    keep = []
-    for _, group in df.groupby(["kpi", "segment", "_start", "end"], sort=False):
-        best = group.iloc[0].copy()
-        tol = TOLERANCE.get(best["unit"], 0)
-        older = group[(group["filed"] < best["filed"]) & ((group["value"] - best["value"]).abs() > tol)]
-        if len(older):
-            first = older.iloc[-1]
-            best["note"] = f"restated: was {first['value']:g} in the report filed {first['filed']}"
-        keep.append(best)
-    out = pd.DataFrame(keep)
+    key = ["kpi", "segment", "_start", "end"]
+    df["_order"] = range(len(df))
+    best = df.drop_duplicates(key, keep="first")
+    # Older reports that gave a different value: the oldest of them is the original figure.
+    both = df.merge(best[[*key, "value", "filed", "unit"]], on=key, suffixes=("", "_best"))
+    tol = both["unit_best"].map(TOLERANCE).fillna(0)
+    older = both[(both["filed"] < both["filed_best"]) & ((both["value"] - both["value_best"]).abs() > tol)]
+    first = older.sort_values("_order").groupby(key, sort=False).tail(1)
+    notes = [
+        f"restated: was {v:g} in the report filed {f}" for v, f in zip(first["value"], first["filed"], strict=True)
+    ]
+    first = first.assign(_restated=notes)
+    out = best.merge(first[[*key, "_restated"]], on=key, how="left")
+    out["note"] = [r if isinstance(r, str) else n for r, n in zip(out["_restated"], out["note"], strict=True)]
     out = out.sort_values(["kpi", "segment", "_start", "end"])
     return out[KPI_COLUMNS].reset_index(drop=True)
 

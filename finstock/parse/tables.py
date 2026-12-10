@@ -74,7 +74,7 @@ def tables(content: bytes) -> list[Table]:
     found: list[Table] = []
     text: list[str] = []
 
-    def walk(el) -> None:  # noqa: ANN001 - lxml element
+    def walk(el) -> None:  # el: lxml element
         if not isinstance(el.tag, str):  # comments, processing instructions
             if el.tail:
                 text.append(el.tail)

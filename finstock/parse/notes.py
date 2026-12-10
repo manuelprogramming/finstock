@@ -33,7 +33,6 @@ NOTE_METRIC_LABELS = {
     "foreign_pretax_pct": "Foreign pretax income (% of total)",
     "interest_paid_to_expense": "Interest paid / interest expense",
 }
-NOTE_RATIOS = {"lease_adjusted_leverage", "rent_coverage", "interest_paid_to_expense"}
 
 
 # Lease liabilities and right-of-use assets are on the balance sheet from ASC 842, required for fiscal years starting

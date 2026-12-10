@@ -10,6 +10,7 @@ from .crawl import edgar, wayback
 from .crawl.http import Fetcher
 from .crawl.irsite import IrSite, walk
 from .models import Publication, PublicationRef
+from .rules import KpiRule, ResultChecks
 
 DEFAULT_MAPPING = Path(__file__).with_name("concepts.toml")
 
@@ -72,6 +73,18 @@ class CompanyPlugin:
     # Check failures that were investigated and are explained by the filings: (check name, period) -> reason.
     # `validate` reports them as warnings with the reason.
     known_differences: dict[tuple[str, str], str] = {}
+    # What the company calls its units ("restaurants", "stores"): unit KPIs share the keys units, units_opened, ...
+    # and show as "Units (restaurants)".
+    unit_name: str = "units"
+    # Relations between the release KPIs that `validate` checks (finstock.rules): segments and parts that add up,
+    # flows that explain a count. ``result_checks`` covers the segment results read from release tables.
+    kpi_rules: tuple[KpiRule, ...] = ()
+    result_checks: ResultChecks | None = None
+    guidance_kinds: frozenset[str] = frozenset()  # publication kinds that extract_guidance reads
+    # Labels and plausible ranges for the company's own guidance items (the common ones are in parse.guidance and
+    # validate.guidance); guidance_actuals gives their reported values.
+    guidance_labels: dict[str, str] = {}
+    guidance_ranges: dict[str, tuple[float, float]] = {}
 
     def concepts(self) -> dict[str, Concept]:
         files = [DEFAULT_MAPPING] + ([self.mapping_file] if self.mapping_file else [])
@@ -111,13 +124,20 @@ class CompanyPlugin:
         could not be read. Release formats differ per company; default: none."""
         return [], []
 
-    guidance_kinds: frozenset[str] = frozenset()  # publication kinds that extract_guidance reads
-
     def extract_guidance(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         """Guidance statements from one release (rows from ``parse.guidance.guidance_row``) and notes on what could
         not be read; default: none."""
         return [], []
 
-    def extra_metrics(self, wide):  # noqa: ANN001 - pandas DataFrame, kept import-free here
+    def guidance_actuals(self, annual, metrics, kpis_annual) -> dict:  # pandas DataFrames, kept import-free here
+        """Reported values of the company's own guidance items: item -> Series by fiscal year ("FY2025"), from the
+        annual statements, metrics and release KPIs (``parse.kpis.wide(..., "annual")``); default: none."""
+        return {}
+
+    def extra_checks(self, kpis, facts) -> list:  # pandas DataFrames, kept import-free here
+        """Company-specific checks that the declared ``kpi_rules`` cannot express (validate.Check list)."""
+        return []
+
+    def extra_metrics(self, wide):  # wide: pandas DataFrame, kept import-free here
         """Company-specific derived rows (e.g. restaurant margins); default: none."""
         return None

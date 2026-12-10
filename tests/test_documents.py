@@ -122,7 +122,7 @@ def test_investor_update_targets():
     assert got[("unit_growth_contribution", 2027)] == (0.025, 0.025)
     assert got[("operating_margin", 2024)] == (0.44, 0.49) and ("operating_margin", 2025) not in got
     assert got[("net_unit_growth", 2025)] == got[("net_unit_growth", 2027)] == (0.04, 0.05)  # "annually"
-    assert got[("restaurants", 2027)] == (50000, 50000)
+    assert got[("units", 2027)] == (50000, 50000)
     assert got[("capex", 2024)] == (2.5e9, 2.5e9) and ("capex", 2025) not in got  # relative: left out
     rows, _ = guidance.targets(release("2026-09-23", "investor_update"), TARGETS_2026)
     got = {(r["item"], r["fy"]): (r["low"], r["high"]) for r in rows}
@@ -145,8 +145,8 @@ def test_outlook_net_additions_and_unit_target():
     )
     rows, _ = guidance.extract(pub("2026-06-30"), content)
     assert {(r["item"], r["fy"], r["low"]) for r in rows} == {
-        ("net_restaurant_additions", 2026, 2100),
-        ("restaurants", 2028, 50000),
+        ("units_net_opened", 2026, 2100),
+        ("units", 2028, 50000),
         ("sga_growth_cc", 2026, -0.03),  # the sentence's year, not the one in its reason
     }
 
@@ -160,7 +160,7 @@ def test_document_text_and_search(tmp_path):
     ):
         archive.add(PublicationRef(url=url, kind="transcript", source="manual", title=url[-5:]), body, "text/html")
     report = ExtractReport()
-    docs = extract_texts(archive, tmp_path, report)
+    docs = extract_texts(archive, report)
     assert report.text_documents == 3 and len(list((tmp_path / "MCD" / "text").iterdir())) == 2  # stored once
     from finstock.store import save_documents
 

@@ -11,7 +11,7 @@ from ...crawl.irsite import IrSite, LinkRule
 from ...models import Publication
 from ...plugin import CompanyPlugin
 from ...registry import register
-from . import guidance, kpis
+from . import checks, guidance, kpis
 
 IR_BASE = "https://corporate.mcdonalds.com/corpmcd/investors"
 
@@ -63,6 +63,11 @@ class McDonalds(CompanyPlugin):
     kpi_labels = kpis.KPI_LABELS
     result_tables = frozenset(kpis.RESULT_SECTIONS)
     segment_labels = kpis.SEGMENT_LABELS
+    unit_name = "restaurants"
+    kpi_rules = checks.KPI_RULES
+    result_checks = checks.RESULT_CHECKS
+    guidance_labels = checks.GUIDANCE_LABELS
+    guidance_ranges = checks.GUIDANCE_RANGES
 
     # XBRL members of the business segments axis -> the segment keys of the release KPIs.
     SEGMENT_MEMBERS = (
@@ -106,6 +111,12 @@ class McDonalds(CompanyPlugin):
         if not any(r["kpi"] == "sga_growth_cc" and r["segment"] == "total" and r["months"] == 12 for r in rows):
             rows += kpis.sga_text(pub, content, self.fiscal_year_end_month)  # e.g. FY2011: only in the text
         return rows, skipped
+
+    def guidance_actuals(self, annual: pd.DataFrame, metrics: pd.DataFrame, kpis_annual: pd.DataFrame) -> dict:
+        return checks.guidance_actuals(annual, kpis_annual)
+
+    def extra_checks(self, kpis: pd.DataFrame, facts: pd.DataFrame) -> list:
+        return checks.systemwide_crosscheck(kpis, facts)
 
     extra_labels = {
         "franchised_margin": "Franchised margin",

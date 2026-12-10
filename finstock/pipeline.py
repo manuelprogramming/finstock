@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import mimetypes
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,8 +18,9 @@ from .crawl.http import AccessDenied, Fetcher, FetchError
 from .crawl.irsite import classify
 from .crawl.irsite import period_end as period_from_name
 from .models import Publication, PublicationRef
-from .parse import market
+from .parse import changes, market
 from .parse import text as doc_text
+from .parse.changes import Changes
 from .parse.guidance import guidance_table
 from .parse.ixbrl import IxbrlError, parse_xbrl
 from .parse.kpis import kpi_table
@@ -26,6 +28,9 @@ from .parse.normalize import facts_table, segment_facts_table
 from .registry import get_plugin
 from .store import (
     data_dir,
+    facts_path,
+    guidance_path,
+    kpis_path,
     load_prices,
     load_rates,
     market_dir,
@@ -36,6 +41,7 @@ from .store import (
     save_prices,
     save_rates,
     save_segments,
+    segments_path,
 )
 
 log = logging.getLogger("finstock.pipeline")
@@ -184,6 +190,7 @@ class ExtractReport:
     text_documents: int = 0
     text_pages: int = 0
     text_errors: list[str] = field(default_factory=list)
+    changes: list[Changes] = field(default_factory=list)  # against the tables this run replaced
 
 
 def _folder(url: str) -> str:
@@ -199,7 +206,8 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
     archive = Archive(data_dir(root), plugin.ticker)
     concepts = plugin.concepts()
     docs, report = [], ExtractReport()
-    pubs = archive.publications(XBRL_KINDS)
+    # PDF copies of the filings (from the IR site or the Wayback Machine) carry no XBRL.
+    pubs = [p for p in archive.publications(XBRL_KINDS) if not p.path.lower().endswith(".pdf")]
     # Filings from 2009 to mid-2017 are plain HTML; their numbers are in a separate XBRL instance (.xml) filed
     # with them, in the same folder of the EDGAR archive.
     with_instance = {_folder(p.url) for p in pubs if _is_instance_url(p.url)}
@@ -215,36 +223,49 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
         report.documents += 1
     table = facts_table(docs, concepts, plugin.fiscal_year_end_month, plugin.splits)
     report.facts = len(table)
-    save_facts(plugin.ticker, table, root)
+    _save(report, "facts", facts_path(plugin.ticker, root), lambda: save_facts(plugin.ticker, table, root))
     segments = segment_facts_table(docs, concepts, plugin.segment_key, plugin.fiscal_year_end_month)
     report.segment_facts = len(segments)
-    save_segments(plugin.ticker, segments, root)
-    if plugin.kpi_kinds:
-        rows = []
-        for pub in archive.publications(set(plugin.kpi_kinds)):
-            found, skipped = plugin.extract_kpis(pub, archive.read(pub))
-            rows += found
+    _save(report, "segments", segments_path(plugin.ticker, root), lambda: save_segments(plugin.ticker, segments, root))
+    # One pass over the releases: a document read for its KPIs and its outlook is read (and parsed) once.
+    kpi_rows, guidance_rows = [], []
+    kinds = set(plugin.kpi_kinds) | set(plugin.guidance_kinds)
+    for pub in archive.publications(kinds) if kinds else []:
+        content = archive.read(pub)
+        if pub.kind in plugin.kpi_kinds:
+            found, skipped = plugin.extract_kpis(pub, content)
+            kpi_rows += found
             report.kpi_skipped += skipped
             report.kpi_documents += bool(found)
-        kpis = kpi_table(rows)
-        report.kpis = len(kpis)
-        save_kpis(plugin.ticker, kpis, root)
-    if plugin.guidance_kinds:
-        rows = []
-        for pub in archive.publications(set(plugin.guidance_kinds)):
-            found, skipped = plugin.extract_guidance(pub, archive.read(pub))
-            rows += found
+        if pub.kind in plugin.guidance_kinds:
+            found, skipped = plugin.extract_guidance(pub, content)
+            guidance_rows += found
             report.guidance_skipped += skipped
             report.guidance_documents += bool(found)
-        guidance = guidance_table(rows)
+    if plugin.kpi_kinds:
+        kpis = kpi_table(kpi_rows)
+        report.kpis = len(kpis)
+        _save(report, "kpis", kpis_path(plugin.ticker, root), lambda: save_kpis(plugin.ticker, kpis, root))
+    if plugin.guidance_kinds:
+        guidance = guidance_table(guidance_rows)
         report.guidance = len(guidance)
-        save_guidance(plugin.ticker, guidance, root)
-    documents = extract_texts(archive, root, report)
+        _save(
+            report, "guidance", guidance_path(plugin.ticker, root), lambda: save_guidance(plugin.ticker, guidance, root)
+        )
+    documents = extract_texts(archive, report)
     save_documents(plugin.ticker, documents, root)
     return table, report
 
 
-def extract_texts(archive: Archive, root: str | Path | None, report: ExtractReport) -> pd.DataFrame:
+def _save(report: ExtractReport, table: str, path: Path, save: Callable[[], object]) -> None:
+    """Write a table and note what changed against the one it replaces (nothing on the first run)."""
+    old = pd.read_csv(path, dtype=str) if path.exists() else None
+    save()
+    if old is not None:
+        report.changes.append(changes.compare(table, old, pd.read_csv(path, dtype=str)))
+
+
+def extract_texts(archive: Archive, report: ExtractReport) -> pd.DataFrame:
     """Plain text of every archived document, stored once per content (``text/<sha256>.txt``, pages separated by
     form feeds) and indexed in ``documents.csv``. A text already stored is not extracted again."""
     folder = archive.root / "text"

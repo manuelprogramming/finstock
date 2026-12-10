@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import re
 
+import pandas as pd
+
 from ...models import Publication
-from ...parse.guidance import guidance_row, paragraphs, parse_range
+from ...parse.guidance import guidance_row, parse_range, row
+from ...parse.text import is_pdf, paragraphs
+from ...parse.words import NUMBER_WORDS
 
 HEADING = re.compile(
     r"^(?:Updated |Introducing |Maintaining |Full[- ]Year )?(?:Fiscal|FY) ?(?:Year )?(20\d\d) "
@@ -30,16 +34,30 @@ STOP = re.compile(
     re.IGNORECASE,
 )
 
-_WORDS = {
-    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-    "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "twenty-five": 25, "thirty": 30,
-}  # fmt: skip
-_SCALE = {"low": "low", "mid": "mid", "high": "high"}
 
 # item, unit, what the sentence must say, what it must not
+# Comparable sales targets by market; their reported values are the KPI of the same segment.
+COMPARABLE_SEGMENTS = ("us", "north_america", "americas", "china", "international")
+GUIDANCE_LABELS = {
+    f"comparable_sales_{seg}": f"Comparable sales growth ({label})"
+    for seg, label in (
+        ("us", "U.S."),
+        ("north_america", "North America"),
+        ("americas", "Americas"),
+        ("china", "China"),
+        ("international", "International"),
+    )
+}
+
+
+def guidance_actuals(kpis_annual: pd.DataFrame) -> dict[str, pd.Series]:
+    return {f"comparable_sales_{seg}": row(kpis_annual, ("comparable_sales", seg)) for seg in COMPARABLE_SEGMENTS}
+
+
 ITEMS: tuple[tuple[str, str, str, str], ...] = (
     ("comparable_sales", "pure", r"comparable (?:store |coffeehouse )?sales", r"non-gaap"),
-    ("net_new_stores", "count", r"net new (?:starbucks )?(?:stores|coffeehouses)|open approximately [\d,]+ new stores",
+    ("units_net_opened", "count",
+     r"net new (?:starbucks )?(?:stores|coffeehouses)|open approximately [\d,]+ new stores",
      r"\b(?:u\.s\.|united states|americas|international|china|north america|emea|cap)\b(?!.*global)"),
     ("revenue_growth", "pure", r"revenue(?:s)? (?:growth|to (?:grow|increase|decline))|revenue growth",
      r"comparable|segment|non-gaap|\b(?:americas|international|china|channel)\b"),
@@ -62,7 +80,7 @@ SEGMENTS = (
 def normalize(text: str) -> str:
     """Spelled-out and verbal figures in the form ``parse_range`` reads."""
     t = text.replace("‑", "-")
-    for word, n in sorted(_WORDS.items(), key=lambda x: -len(x[0])):
+    for word, n in sorted(NUMBER_WORDS.items(), key=lambda x: -len(x[0])):
         t = re.sub(rf"\b{word}\b(?=[\s-]+(?:percent|%|to\b))", str(n), t, flags=re.IGNORECASE)
     t = re.sub(r"\s*percent\b", "%", t, flags=re.IGNORECASE)
     t = re.sub(r"\blower end\b", "low end", t, flags=re.IGNORECASE)
@@ -137,7 +155,7 @@ def extract(
     for day, ratio in splits:
         if (pub.published or "") < day:
             factor *= ratio
-    if content.lstrip()[:5] == b"%PDF-":
+    if is_pdf(content):
         return [], []
     paras = paragraphs(content)
     rows: list[dict] = []

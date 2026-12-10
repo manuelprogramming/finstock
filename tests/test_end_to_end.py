@@ -68,3 +68,36 @@ def test_mcd_extra_metrics():
     extra = McDonalds().extra_metrics(wide)
     assert extra.loc["franchised_margin", "FY2025"] == pytest.approx(13930e6)
     assert extra.loc["company_operated_margin_pct", "FY2025"] == pytest.approx(1422 / 9690)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--quarterly"],
+        ["--kpis"],
+        ["--quarterly", "--kpis", "--countries"],
+        ["--segments"],
+        ["--results"],
+        ["--guidance"],
+        ["--notes"],
+        ["--valuation"],
+        ["--last", "0"],
+    ],
+)
+def test_cli_show_views(mcd_archive, capsys, flags):
+    """Every view of `show` runs on a data folder that has statements but no releases, prices or notes."""
+    assert cli.main(["--data", str(mcd_archive), "extract", "MCD"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--data", str(mcd_archive), "show", "MCD", *flags]) == 0
+    assert "McDonald's Corporation (MCD)" in capsys.readouterr().out
+
+
+def test_cli_search_list_and_changes(mcd_archive, capsys):
+    data = ["--data", str(mcd_archive)]
+    assert cli.main([*data, "extract", "MCD"]) == 0
+    assert cli.main([*data, "extract", "MCD", "--changes"]) == 0
+    assert "no changes since the last extract" in capsys.readouterr().out
+    assert cli.main([*data, "search", "MCD", "revenue", "--limit", "1"]) == 0
+    assert cli.main([*data, "list"]) == 0
+    out = capsys.readouterr().out
+    assert "MCD" in out and "SBUX" in out

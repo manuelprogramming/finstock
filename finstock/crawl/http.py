@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 import urllib.robotparser
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 log = logging.getLogger("finstock.http")
@@ -34,6 +36,23 @@ USER_AGENT_ENV = "FINSTOCK_USER_AGENT"
 # SEC asks automated clients to identify themselves with a contact address
 # (https://www.sec.gov/os/accessing-edgar-data); set FINSTOCK_USER_AGENT to e.g. "finstock you@example.com".
 DEFAULT_USER_AGENT = "finstock/0.1 (personal research; set FINSTOCK_USER_AGENT)"
+
+
+def retry_after(value: str | None, default: float) -> float:
+    """Seconds to wait from a ``Retry-After`` header: a number of seconds or an HTTP date; ``default`` otherwise."""
+    if not value:
+        return default
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return default
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
 
 
 class FetchError(RuntimeError):
@@ -117,7 +136,7 @@ class Fetcher:
                 if exc.code == 403:
                     raise AccessDenied(f"{url}: 403 Forbidden") from exc
                 if exc.code in (429, 500, 502, 503, 504) and attempt < self.retries:
-                    pause = float(exc.headers.get("Retry-After") or 2 ** (attempt + 1))
+                    pause = retry_after(exc.headers.get("Retry-After"), default=2 ** (attempt + 1))
                     log.warning("%s: HTTP %s, retrying in %.0fs", url, exc.code, pause)
                     time.sleep(min(pause, 60))
                     continue
