@@ -37,8 +37,11 @@ def guidance_checks(guidance: pd.DataFrame, ranges: dict[str, tuple[float, float
             problems.append("low above high")
         if any(not lo <= v <= hi for v in values):
             problems.append(f"outside [{lo:g}, {hi:g}]")
-        # Long-term targets reach further: investor updates, and unit targets inside an outlook ("50,000 by 2028").
-        horizon = 5 if row["form"] == "investor_update" or row["item"] in LONG_TERM_ITEMS else 1
+        # Long-term targets reach further: investor updates, and unit targets inside an outlook ("50,000 by 2028");
+        # an investor day's store count goal up to ten years ("approximately 55,000 stores by 2030", from 2022).
+        investor_day = row["form"] == "investor_update"
+        long_term = row["item"] in LONG_TERM_ITEMS
+        horizon = 10 if investor_day and long_term else 5 if investor_day or long_term else 1
         if not year <= int(row["fy"]) <= year + horizon:
             problems.append(f"target year {int(row['fy'])} from a {year} report")
         detail = "; ".join(problems) if problems else f"{row['qualifier']} {values} ({row['report_end']})"

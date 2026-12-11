@@ -71,3 +71,24 @@ class ResultChecks:
     parts: tuple[tuple[str, tuple[str, ...]], ...] = ()
     filed: tuple[str, ...] = ()
     complete: str = ""
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """A KPI every report should give from ``since`` (ISO date of the first period end) to the latest filed quarter:
+    ``validate`` warns for each fiscal quarter without it (``months`` 3 for a flow, ``None`` for a count at the period
+    end), or each fiscal year with ``annual`` (a 12-month flow, or a year-end count such as employees). A period that
+    no report covers is listed in ``CompanyPlugin.known_gaps``."""
+
+    kpi: str
+    since: str
+    segment: str = "total"
+    months: int | None = 3
+    annual: bool = False
+
+
+@dataclass(frozen=True)
+class GuidanceCoverage:
+    """Guidance for every fiscal year from ``since`` (a fiscal year) to the year after the latest filed one."""
+
+    since: int

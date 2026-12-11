@@ -63,7 +63,8 @@ SEGMENTS = (
     ("europe", r"europe"),  # segments until mid-2015
     ("apmea", r"apmea|asia/pacific, middle east (?:and|&) africa"),
     ("occ", r"other countries (?:&|and) corporate"),
-    ("total", r"systemwide(?: restaurants)?|company|comparable sales|"),  # "Total", "Total Company", "Total Systemwide"
+    # "Total", "Total Company", "Total Systemwide"; "McDonald's Restaurants" in the 2007 comparable sales table
+    ("total", r"systemwide(?: restaurants)?|company|comparable sales|mcdonald.s restaurants|"),
 )
 SEGMENT_LABELS = {  # also the display order
     "us": "U.S.",
@@ -476,13 +477,17 @@ class _Reader:
 
 
 # Reports before this use other table layouts (Latin America and Canada segments, other ownership types) that
-# these readers do not handle; their parts no longer add up to their totals.
+# these readers do not handle; their parts no longer add up to their totals. From EARLY_PERIOD to FIRST_PERIOD only
+# the company totals of the core KPIs are kept (EARLY_KPIS), for this report's period.
 FIRST_PERIOD = "2010-01-01"
+EARLY_PERIOD = "2007-01-01"
+EARLY_KPIS = {"comparable_sales", "units"}
 
 
 def extract(pub: Publication, content: bytes, fye_month: int = 12) -> tuple[list[dict], list[str]]:
     """KPI rows from one supplement, and notes on tables that could not be read."""
-    if (pub.period_end or "") < FIRST_PERIOD:
+    early = (pub.period_end or "") < FIRST_PERIOD
+    if (pub.period_end or "") < EARLY_PERIOD:
         return [], []
     reader = _Reader(pub, fye_month)
     year = reader.end[:4]
@@ -516,7 +521,15 @@ def extract(pub: Publication, content: bytes, fye_month: int = 12) -> tuple[list
             reader.segment_results(table, name)
         else:
             reader.restaurants(table, by_type=name == "restaurants_by_type")
-    return [r for r in reader.rows if r is not None], reader.skipped
+    rows = [r for r in reader.rows if r is not None]
+    if early:
+        rows = [
+            r
+            for r in rows
+            if r["kpi"] in EARLY_KPIS and r["segment"] == "total" and r["end"] == reader.end and not r["note"]
+        ]
+        return rows, []
+    return rows, reader.skipped
 
 
 _OPENED = re.compile(r"In (\d{4}),? (?:the Company|we) opened (.+?),? and closed (.+?)(?:\.(?:\s|$)|;)", re.IGNORECASE)

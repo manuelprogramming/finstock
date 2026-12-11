@@ -105,7 +105,8 @@ finstock/
                     words.py (numbers and dates in words), changes.py (what an extract changed)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
   validate/         pure checks, one module each: statements.py (identities, quarters, SEC cross-check, segments),
-                    kpis.py (plugin rules, restatements, release results), market.py, guidance.py, notes.py
+                    kpis.py (plugin rules, restatements, release results), market.py, guidance.py, notes.py,
+                    coverage.py (periods without a core KPI or guidance)
   analysis.py       metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
                     kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees),
@@ -113,7 +114,8 @@ finstock/
                     sales cross-check, its own guidance items)
   companies/sbux/   plugin.py (September year end, 2015 split, IR sitemap, known differences), mapping.toml,
                     kpis.py (release tables and prose: comparable sales, store data; 10-K text: employees),
-                    guidance.py ("Fiscal 20XX Targets / Guidance" sections of the releases)
+                    guidance.py ("Fiscal 20XX Targets / Guidance" sections of the releases, investor-day
+                    targets)
 ```
 
 Extraction rules worth knowing:
@@ -210,6 +212,10 @@ From 2019 the reports show other revenues apart, and "Total revenues" by segment
 company-operated sales (`restaurant_revenues`). Since 2019 they leave the company-operated margin of the
 developmental licensed markets blank; it is not derived.
 
+The 2007-2009 supplements still have Latin America and Canada as segments and other ownership types. From them only
+the company totals of comparable sales and restaurants are read (`EARLY_KPIS`), for the report's own period: the
+total row is labelled "McDonald's Restaurants" in 2007.
+
 For MCD: 9,030 values from the same 67 supplements. `validate` adds 2,287 checks. Within each report, segments add
 up to the total (when every segment is given), franchised plus company-operated add up, and the operating margin
 is operating income over revenues. Against the filings, 1,184 release figures (revenues, operating income, sales,
@@ -244,8 +250,10 @@ The year comes from the sentence ("full year 2025"), else from the section ("202
 Statements about part of a year ("tax rate for the fourth quarter") and adjusted figures ("Excluding restructuring
 charges, ...") are left out.
 
-For MCD that is 466 statements from 62 supplements, 2009 Q4 to today (earlier Outlook pages run into the balance
-sheet and are skipped; 2015 Q1, Q3 and 2016 Q4 have no figures). The investor updates add 20 long-term targets from
+For MCD that is 518 statements from 70 supplements, 2006 Q4 (the outlook for 2007) to today (2015 Q1, Q3 and 2016 Q4
+have no figures). A clause after "while" speaks of another item ("interest expense in 2008 to increase approximately
+35%, while 2008 interest income is expected to decrease ...") and is cut off.
+The investor updates add 20 long-term targets from
 their "Financial Targets" tables: 2023 (preliminary 2024 guidance, and "average, annual long-term targets beyond
 2024", read as 2025-2027) and 2026 ("by 2030"). Rows without a figure ("Continued expansion") or with a relative one
 ("Sequential increases of about $300-$500 million") are left out. Items and the results they are compared with:
@@ -263,12 +271,12 @@ their "Financial Targets" tables: 2023 (preliminary 2024 guidance, and "average,
 | net unit growth contribution to systemwide sales growth | systemwide sales growth (cc) less comparable sales: an approximation, from growth reported in whole percents, so it counts as met within a point |
 
 `show --guidance` and `api.get_guidance_vs_actual` list the first and latest guidance per item and year, how often it
-changed and whether the result fell within the latest range. Over the 122 item-years reported so far, 75 results
-were within the latest guidance and 60 within the first. The tax rate (13 of 16), operating margin (5 of 5), SG&A
+changed and whether the result fell within the latest range. Over the 132 item-years reported so far, 79 results
+were within the latest guidance and 64 within the first. The tax rate (15 of 19), operating margin (5 of 5), SG&A
 as % of sales (5 of 5) and restaurant openings (10 of 13) land in range; unit growth does too (15 of 16), but with
-its wide tolerance that says little. Capex rarely does (1 of 16): it is guided as a point ("approximately $2.4
+its wide tolerance that says little. Capex rarely does (2 of 19): it is guided as a point ("approximately $2.4
 billion") and misses by more than 2.5% in either direction. Net additions fell short in most years to 2018 (8 of
-16 overall) and met the guidance since 2023. A target year that moves shows as two rows: 50,000 restaurants was
+18 overall) and met the guidance since 2023. A target year that moves shows as two rows: 50,000 restaurants was
 "by 2027" in the 2023 investor update and "by the end of 2028" in the 2026 outlooks. `validate`
 checks that each statement reads as a plausible range for a year the report could be speaking about; it caught an
 early version taking the year from an introduction ("challenges faced in 2013 to persist in 2014").
@@ -420,6 +428,12 @@ What is different from McDonald's, and how finstock handles it:
   Such a check shows as a warning with "(known: ...)" in place of a failure: the two gains above, segment
   totals restated later (FY2012-2013), partly tagged segments during the FY2012 reorganisation, and the Q4 FY2020
   dividend that was declared in Q1 FY2021.
+- **Coverage.** `validate` lists every fiscal period since FY2007 without a company comparable sales figure, store
+  count or net openings, and every fiscal year without guidance. Its first run found FY2010 Q1-Q3 (the figures sit in
+  the highlight list and name no market), now read. Four gaps remain, all in the documents (`known_gaps`): FY2008 Q2
+  and Q3 (the releases give only a "mid-single-digit decline" and a "slight deterioration" in U.S. comparable
+  sales), FY2008 Q4 (U.S. -8% and International flat, no total), and fiscal 2022 guidance (the Q4 FY2021 release
+  defers it to the call). For McDonald's the same check found 2007-2008 missing; it is now clean from 2007.
 
 Release KPIs (`kpis.csv`):
 
@@ -428,8 +442,9 @@ Release KPIs (`kpis.csv`):
   gives them. From FY2010 they come from tables: the segment results and supplemental data (one table per segment)
   and, in 2011-2018, a summary table. Before FY2010, and for the global figure from FY2019, they come from sentences
   ("comparable store sales growth of eight percent for the quarter", "Global comparable store sales increased 4%").
-  Sentences about targets, a single month or a single week are left out. FY2008 Q2-Q3 have no figure: those releases
-  give only "a mid-single-digit decline".
+  Sentences about targets, a single month or a single week are left out. A figure in a quarter's highlight list
+  that names no market ("Comparable store sales increased 4%" under "Fiscal First Quarter 2010 Highlights") is the
+  company total. FY2008 Q2-Q4 have no company figure (see the coverage check below).
 - **Store data**: units (stores) open at the period end (`units`, `units_company_operated`, `units_licensed`) and
   net units opened (and transferred) in the quarter and year to date (`units_net_opened`, ...), by segment,
   ("coffeehouses" from FY2026), FY2004-FY2026. The checks:
@@ -441,12 +456,22 @@ Guidance comes from the "Fiscal 20XX Targets" (later "Guidance") section of each
 comparable sales (global and by market), net new stores, GAAP EPS, tax rate, capex and operating margin, 224
 statements for FY2005-FY2027. Figures in words ("three percent to seven percent", "mid single digits", "double
 digits", "mid-teens") and the low or high end of a range are read as ranges. Non-GAAP figures, quarter targets and
-the explanation after a target ("..., reflecting 15% to 20% growth over non-GAAP EPS") are left out. Starbucks gave
-no guidance for fiscal 2025.
+the explanation after a target ("..., reflecting 15% to 20% growth over non-GAAP EPS") are left out.
+
+The investor-day news releases add 17 multi-year targets (`guidance.targets`, `investor_update` documents). They state
+them in sentences, not in a table as McDonald's does: "From fiscal 2023 to fiscal 2025, Starbucks expects comparable
+store sales growth to be in the range of 7% to 9% annually, both globally and in the U.S." gives a row per year and
+market; "approach 45,000 stores by the end of 2025" and "approximately 55,000 stores by 2030" are store count
+targets; "set guidance for FY24. Global comps between 5-7 percent, ..." gives the next year's guidance. Non-GAAP
+EPS growth, targets for a single market's store growth and the slide decks (labels and figures, no sentences) are
+left out. The 2022 roadmap gave the fiscal 2025 targets; Starbucks withdrew its guidance for that year in October
+2024. Of the targets with a result so far, FY2023 was met (comparable sales 8%, revenue growth 11.6%, store growth
+6.5% against roughly 7%), FY2024 and FY2025 were missed.
 
 Current SBUX result: 500 documents (145 10-K/10-Q, 135 8-K exhibits, 90 from the IR site, 130 Wayback copies),
-460 with searchable text. 70 filings with XBRL give FY2007-FY2026 statements and 2008Q3-2026Q4 quarters, plus 511
-segment facts. `validate`: 2,428 ok, 123 warnings, 0 failed. Most warnings are real year-on-year swings of more
+460 with searchable text. The "Spotlight Series: Partner Promise" transcript (fall 2024), once a copy cut off at
+1 MB, is whole since a recrawl but scanned, with no text layer. 70 filings with XBRL give FY2007-FY2026 statements and 2008Q3-2026Q4 quarters, plus 511
+segment facts. `validate`: 2,448 ok, 127 warnings (4 of them known coverage gaps), 0 failed. Most warnings are real year-on-year swings of more
 than 50% (the FY2013 Kraft arbitration charge, the pandemic, the FY2018 Nestlé up-front payment).
 
 ## Adding a company
@@ -458,6 +483,10 @@ than 50% (the FY2013 Kraft arbitration charge, the pandemic, the FY2018 Nestlé 
 4. Run `crawl`, `extract` and `validate`, then fix the mapping until validation is clean.
 5. Release KPIs and guidance: `extract_kpis` / `extract_guidance` return rows from `parse.kpis.kpi_row` and
    `parse.guidance.guidance_row`. Readers of numbers and dates in words are in `parse/words.py`.
+6. A reader for the investor-day targets (multi-year and store count goals), as for McDonald's and Starbucks.
+7. `coverage`, from fiscal 2007 (earlier statements are out of scope): comparable sales and units every quarter,
+   guidance every year. Read the documents behind each gap `validate` lists and fix the reader; list a gap only when
+   the company published no figure (`known_gaps`, with the reason).
 
 Everything company-specific stays in the plugin; the shared modules do not change for a new company:
 
@@ -473,6 +502,8 @@ Everything company-specific stays in the plugin; the shared modules do not chang
 - `guidance_labels`, `guidance_ranges` and `guidance_actuals`: the company's own guidance items, next to the common
   ones (capex, tax rate, margins, revenue growth, EPS, comparable sales, unit counts) in `parse/guidance.py`.
 - `known_differences` for failures you have explained.
+- `coverage` (`Coverage`, `GuidanceCoverage`) and `known_gaps`: the core KPIs every report should give, and the
+  periods where the documents have none, with the reason. `validate` warns for every other period without one.
 
 `extract` compares every table it writes with the one it replaces and prints what changed (`--changes` lists each
 value). After a change to a shared parser, rerun `extract` for every company: a regression shows there, since the

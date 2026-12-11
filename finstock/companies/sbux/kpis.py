@@ -394,8 +394,14 @@ def prose_comparable(pub: Publication, content: bytes, fye_month: int = 9) -> li
     if not end:
         return []
     rows: dict[tuple[str, str, int], dict] = {}
-    year_section = False
+    year_section = highlights = False
     for para in texts:
+        # The highlights list under "Fiscal First Quarter 2010 Highlights:" states company figures without naming
+        # the company ("Comparable store sales increased 4%"); it ends at the first long paragraph.
+        if re.match(r"^(?:Fiscal )?(?:Q[1-4]|(?:First|Second|Third|Fourth) Quarter).{0,40}Highlights", para, re.I):
+            highlights = True
+        elif len(para) > 250:
+            highlights = False
         if re.match(
             r"^(?:Q[1-4] |Fourth Quarter |First Quarter |Second Quarter |Third Quarter ).{0,60}Highlights", para
         ):
@@ -420,30 +426,36 @@ def prose_comparable(pub: Publication, content: bytes, fye_month: int = 9) -> li
                 or _segment_in(sentence.strip()[:40])
                 or para_segment
                 or ("total" if re.search(r"company-operated retail revenues|consolidated", para[:120], re.I) else None)
+                or ("total" if highlights else None)
             )
             if segment is None:
                 continue
             scope = sentence if (_FULL_YEAR.search(sentence) or _QUARTER.search(sentence)) else para
             months = 12 if (year_section or (_FULL_YEAR.search(scope) and not _QUARTER.search(scope))) else 3
-            if months == 3 and not (_QUARTER.search(scope) or re.search(r"Highlights", para[:80])):
+            if months == 3 and not (_QUARTER.search(scope) or highlights or re.search(r"Highlights", para[:80])):
                 if not re.search(r"\bglobal\b", sentence, re.I):
                     continue  # neither a quarter nor the year is named
             note = sentence.strip()[:300]
             key = ("comparable_sales", segment, months)
+            value = _signed(match, before[-30:] + match.group(0)) / 100
             if key in rows:
-                continue  # the first statement in the release is the headline figure
-            rows[key] = kpi_row(
-                pub,
-                "comparable_sales",
-                segment,
-                _signed(match, before[-30:] + match.group(0)) / 100,
-                "pure",
-                end,
-                months,
-                "comparable_sales (text)",
-                fye_month,
-                note,
-            )
+                # The first statement in the release is the headline figure; a later one with the same figure may
+                # still give its transaction / ticket split.
+                if rows[key] is None or abs(rows[key]["value"] - value) > 1e-9:
+                    continue
+            else:
+                rows[key] = kpi_row(
+                    pub,
+                    "comparable_sales",
+                    segment,
+                    value,
+                    "pure",
+                    end,
+                    months,
+                    "comparable_sales (text)",
+                    fye_month,
+                    note,
+                )
             rest = sentence[match.end() :] + " " + (sentences[i + 1] if i + 1 < len(sentences) else "")
             for part in _PART.finditer(rest):
                 what = part.group(4).lower()

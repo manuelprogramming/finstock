@@ -8,8 +8,9 @@ stores globally", "GAAP EPS range of $2.09 to $2.11", "Capital expenditures are 
 million to $725 million". Before 2009 the figures are spelled out ("three percent to seven percent"); ranges in words
 ("mid single digits", "double digits", "mid-teens") are read like McDonald's "low-to-mid 40% range".
 
-Non-GAAP figures, quarter targets ("Q4 Fiscal 2012 Targets") and multi-year targets are left out, as are segment
-operating margins and growth in basis points: they have no reported counterpart here.
+Non-GAAP figures and quarter targets ("Q4 Fiscal 2012 Targets") are left out, as are segment operating margins and
+growth in basis points: they have no reported counterpart here. Multi-year targets come from the investor-day releases
+(``targets``).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pandas as pd
 
 from ...models import Publication
 from ...parse.guidance import guidance_row, parse_range, row
-from ...parse.text import is_pdf, paragraphs
+from ...parse.text import document_text, is_pdf, paragraphs
 from ...parse.words import NUMBER_WORDS
 
 HEADING = re.compile(
@@ -201,4 +202,89 @@ def extract(
                             )
                     if rng is not None:
                         rows.append(guidance_row(pub, item, fy, rng, unit, clause.strip()))
+    return rows, []
+
+
+# --- Investor-day targets ----------------------------------------------------------------------------------------
+# The investor-day news releases state multi-year targets in sentences, not in a table as McDonald's investor
+# updates do: "From fiscal 2023 to fiscal 2025, Starbucks expects comparable store sales growth to be in the range of
+# 7% to 9% annually, both globally and in the U.S."; "The company's global store portfolio is expected to grow by
+# roughly 7% annually on a net basis from fiscal 2023 to fiscal 2025"; "Globally, Starbucks expects to approach
+# 45,000 stores by the end of 2025"; "Earlier today, the company set guidance for FY24. Global comps between 5-7
+# percent, with revenue growth at the low end of the 10-12 percent range ...". The slide decks of the same days are
+# left out: their text is a jumble of slide labels and figures.
+
+_SPAN = re.compile(r"\bfrom fiscal (20\d\d) (?:to|through) fiscal (20\d\d)\b", re.IGNORECASE)
+_THROUGH = re.compile(r"\bannually through fiscal (20\d\d)\b", re.IGNORECASE)
+_SET_FOR = re.compile(r"\b(?:guidance|targets) for (?:fiscal (?:year )?|FY ?)(20\d\d|\d\d)\b", re.IGNORECASE)
+_STORES_BY = re.compile(
+    r"(approach(?:ing)?|approximately|about|more than|over|roughly)?\s*([\d,]{5,})\s+(?:global\s+)?"
+    r"(?:stores|coffeehouses|units|globally)\b.{0,40}?\bby (?:the end of )?(?:fiscal )?(20\d\d)\b",
+    re.IGNORECASE,
+)
+_UNIT_GROWTH = re.compile(
+    r"store portfolio is expected to grow|net (?:new )?(?:store|unit) growth|store (?:count )?growth", re.IGNORECASE
+)
+_SEGMENT_NAMED = re.compile(r"\bU\.S\.|\bUnited States\b|\bNorth America\b|\bAmericas\b|\bChina\b|\bInternational\b")
+_GLOBAL = re.compile(r"\bglobal(?:ly)?\b|\bconsolidated\b", re.IGNORECASE)
+
+
+def _fiscal_text(text: str) -> str:
+    """PDF text loses the "fi" ligature (a NUL character: "From \\x00 scal 2023 to \\x00 scal 2025")."""
+    return re.sub(r"\x00 ?(?=scal|nanc)", "fi", text)
+
+
+def targets(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+    """Guidance rows from an investor-day release or deck: multi-year targets for each fiscal year they span, store
+    count targets for the year named, and the next year's guidance when the release restates it."""
+    pages = document_text(content, pub.url)
+    text = re.sub(r"\s+", " ", _fiscal_text(" ".join(pages)))
+    if not re.search(r"NEWS RELEASE|BUSINESS WIRE", text):
+        return [], []  # a slide deck: labels and figures, no sentences
+    report_fy = int((pub.period_end or pub.published or "0000")[:4])
+    rows: list[dict] = []
+    set_for: int | None = None
+    for sentence in re.split(r"(?:(?<=[a-z0-9%)”])[.;]|(?<=[.;]”))\s+(?=[A-Z“])", text):
+        sentence = sentence.strip()
+        span = _SPAN.search(sentence)
+        through = _THROUGH.search(sentence)
+        years = (
+            list(range(int(span.group(1)), int(span.group(2)) + 1))
+            if span
+            else list(range(report_fy + 1, int(through.group(1)) + 1))
+            if through
+            else [set_for]
+            if set_for
+            else []
+        )
+        m = _SET_FOR.search(sentence)
+        set_for = (int(m.group(1)) % 100 + 2000) if m else None  # the next sentence states it
+        clean = normalize(_HEAD.split(sentence, maxsplit=1)[0])
+        for count in _STORES_BY.finditer(sentence):
+            if _SEGMENT_NAMED.search(sentence[: count.end()]) or re.search(r"\boutside\b", sentence, re.IGNORECASE):
+                continue
+            qualifier = (count.group(1) or "point").lower()
+            qualifier = "approximately" if qualifier in ("approach", "approaching", "roughly") else qualifier
+            value = float(count.group(2).replace(",", ""))
+            rows.append(guidance_row(pub, "units", int(count.group(3)), (value, value, qualifier), "count", sentence))
+        if not years or re.search(r"non-gaap|\beps\b|earnings", clean, re.IGNORECASE) and "comp" not in clean.lower():
+            continue
+        found: list[tuple[str, str, str]] = []  # item, unit, the part of the sentence with its figure
+        if re.search(r"\bcomp(?:arable (?:store |coffeehouse )?sales|s)\b", clean, re.IGNORECASE):
+            part = re.search(r"\bcomp.*?(?=,? (?:with|and|driven|reflecting)\b|$)", clean, re.IGNORECASE)
+            part_text = part.group(0) if part else clean
+            seg = next((key for pattern, key in SEGMENTS if re.search(pattern, clean)), None)
+            if not seg or _GLOBAL.search(clean):
+                found.append(("comparable_sales", "pure", part_text))
+            if seg and (not _GLOBAL.search(clean) or re.search(r"both globally and in", clean, re.IGNORECASE)):
+                found.append((f"comparable_sales_{seg}", "pure", part_text))
+        if re.search(r"\brevenue growth\b", clean, re.IGNORECASE) and not _SEGMENT_NAMED.search(clean):
+            part = re.search(r"\brevenue growth.*?(?=,? (?:and|driven|reflecting)\b|$)", clean, re.IGNORECASE)
+            found.append(("revenue_growth", "pure", part.group(0) if part else clean))
+        if _UNIT_GROWTH.search(clean) and not _SEGMENT_NAMED.search(clean) and "%" in clean:
+            found.append(("net_unit_growth", "pure", clean))
+        for item, unit, part_text in found:
+            rng = parse_range(part_text, unit)
+            for fy in years if rng else []:
+                rows.append(guidance_row(pub, item, fy, rng, unit, sentence[:300]))
     return rows, []

@@ -10,7 +10,7 @@ from .crawl import edgar, wayback
 from .crawl.http import Fetcher
 from .crawl.irsite import IrSite, walk
 from .models import Publication, PublicationRef
-from .rules import KpiRule, ResultChecks
+from .rules import Coverage, GuidanceCoverage, KpiRule, ResultChecks
 
 DEFAULT_MAPPING = Path(__file__).with_name("concepts.toml")
 
@@ -80,6 +80,10 @@ class CompanyPlugin:
     # flows that explain a count. ``result_checks`` covers the segment results read from release tables.
     kpi_rules: tuple[KpiRule, ...] = ()
     result_checks: ResultChecks | None = None
+    # Core KPIs (and guidance) every report should give, and the periods known to be missing with the reason:
+    # (KPI or "guidance", period such as "2008Q2" or "FY2025") -> reason. `validate` lists any other gap.
+    coverage: tuple[Coverage | GuidanceCoverage, ...] = ()
+    known_gaps: dict[tuple[str, str], str] = {}
     guidance_kinds: frozenset[str] = frozenset()  # publication kinds that extract_guidance reads
     # Labels and plausible ranges for the company's own guidance items (the common ones are in parse.guidance and
     # validate.guidance); guidance_actuals gives their reported values.

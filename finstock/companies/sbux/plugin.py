@@ -13,7 +13,7 @@ from ...crawl.irsite import IrSite, LinkRule
 from ...models import Publication
 from ...plugin import CompanyPlugin
 from ...registry import register
-from ...rules import CountChange, PartsAddUp, SegmentsAddUp
+from ...rules import CountChange, Coverage, GuidanceCoverage, PartsAddUp, SegmentsAddUp
 from . import guidance, kpis
 
 IR_BASE = "https://investor.starbucks.com/"
@@ -75,9 +75,11 @@ class Starbucks(CompanyPlugin):
             return kpis.release(pub, content, self.fiscal_year_end_month)
         return [], []
 
-    guidance_kinds = frozenset({"earnings_release"})
+    guidance_kinds = frozenset({"earnings_release", "investor_update"})
 
     def extract_guidance(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+        if pub.kind == "investor_update":
+            return guidance.targets(pub, content)
         return guidance.extract(pub, content, self.splits)
 
     def segment_key(self, member: str) -> str | None:
@@ -89,6 +91,24 @@ class Starbucks(CompanyPlugin):
     _DIVIDENDS = "dividends (Tiingo ex-dates) = dividends declared (10-K)"
     _OPERATING = "revenue - costs + equity investees = operating income"
     _PARTIAL = "FY2012 reorganisation: the filing tags only some of the segments"
+    # Core KPIs from fiscal 2007 (earlier statements are out of scope).
+    coverage = (
+        Coverage("comparable_sales", "2006-12-31"),
+        Coverage("units", "2006-12-31", months=None),
+        Coverage("units_net_opened", "2006-12-31"),
+        Coverage("employees", "2007-09-30", months=None, annual=True),
+        GuidanceCoverage(2007),
+    )
+    _NO_TOTAL = "the release gives U.S. and International comparable sales, no company total"
+    known_gaps = {
+        ("comparable_sales", "2008Q2"): "the release gives only a 'mid-single-digit decline' in U.S. comparable sales",
+        (
+            "comparable_sales",
+            "2008Q3",
+        ): "the release gives only a 'slight deterioration' from Q2 in U.S. comparable sales",
+        ("comparable_sales", "2008Q4"): _NO_TOTAL + " for the quarter (-8% and flat)",
+        ("guidance", "FY2022"): "the Q4 FY2021 release defers the fiscal 2022 targets to the earnings call",
+    }
     known_differences = {
         # The dividend usually declared in the fourth quarter was declared in Q1 FY2021 during the pandemic: FY2020
         # declares three dividends (3 x $0.41), FY2021 five (4 x $0.45 + $0.49).

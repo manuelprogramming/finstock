@@ -170,7 +170,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
             )
         except FetchError as exc:
             print(f"EDGAR cross-check skipped: {exc}", file=sys.stderr)
-    checks = validate.apply_known(checks, plugin.known_differences)
+    checks += validate.coverage_checks(
+        kpis, load_guidance(args.ticker, args.data), facts, plugin.coverage, plugin.fiscal_year_end_month
+    )
+    checks = validate.apply_known(checks, plugin.known_differences | validate.gap_keys(plugin.known_gaps))
     counts = {s: sum(c.status == s for c in checks) for s in ("ok", "warn", "fail")}
     for c in checks:
         if c.status != "ok" or args.verbose:

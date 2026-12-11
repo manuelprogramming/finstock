@@ -65,6 +65,7 @@ class McDonalds(CompanyPlugin):
     segment_labels = kpis.SEGMENT_LABELS
     unit_name = "restaurants"
     kpi_rules = checks.KPI_RULES
+    coverage = checks.COVERAGE
     result_checks = checks.RESULT_CHECKS
     guidance_labels = checks.GUIDANCE_LABELS
     guidance_ranges = checks.GUIDANCE_RANGES

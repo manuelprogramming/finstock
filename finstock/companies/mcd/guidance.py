@@ -18,7 +18,7 @@ from ...parse.text import paragraphs
 
 HEADING = r"(?:\d{4}\s+)?outlook(?:\s+for\s+\d{4})?"
 STOP = r"restaurant information|systemwide restaurants|long-term|cautionary|forward-looking"
-FIRST_REPORT = "2009-12-31"  # earlier "Outlook" pages run into balance sheets and other notes
+FIRST_REPORT = "2006-12-31"  # the outlook for 2007 (statements before 2007 are out of scope)
 
 # item, unit, the sentence must match, and the part of it holding the figure (default: the whole sentence)
 ITEMS: tuple[tuple[str, str, str, str | None], ...] = (
@@ -102,8 +102,11 @@ def extract(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
                 and not sentence.lower().startswith("globally")
             ):
                 continue  # openings in the U.S. and IOM only, not the global figure
-            m = re.search(part, sentence, re.IGNORECASE) if part else None
-            rng = parse_range(m.group(0) if m else sentence, unit)
+            # "... interest expense in 2008 to increase approximately 35%, while 2008 interest income is expected to
+            # decrease ...": the clause after "while" is about another item.
+            clause = re.split(r",?\s+while\b", sentence, maxsplit=1)[0]
+            m = re.search(part, clause, re.IGNORECASE) if part else None
+            rng = parse_range(m.group(0) if m else clause, unit)
             if rng is not None:
                 # A unit target names its own year in a sentence about another ("2,100 net restaurant additions in
                 # 2026, targeting 50,000 global units by the end of 2028"); elsewhere the sentence's first year

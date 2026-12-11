@@ -6,7 +6,7 @@ import pandas as pd
 
 from ...parse.guidance import row
 from ...parse.kpis import year_before
-from ...rules import CountChange, PartsAddUp, ResultChecks, SegmentsAddUp
+from ...rules import CountChange, Coverage, GuidanceCoverage, PartsAddUp, ResultChecks, SegmentsAddUp
 from ...validate import Check
 from ...validate.core import kpi_period
 
@@ -106,3 +106,13 @@ def systemwide_crosscheck(kpis: pd.DataFrame, facts: pd.DataFrame) -> list[Check
             )
         )
     return out
+
+
+# Core KPIs from 2007 (earlier statements are out of scope). Restaurant openings and employees are annual (10-K).
+COVERAGE = (
+    Coverage("comparable_sales", "2007-03-31"),
+    Coverage("units", "2007-03-31", months=None),
+    Coverage("units_opened", "2007-12-31", annual=True, months=12),
+    Coverage("employees", "2007-12-31", months=None, annual=True),
+    GuidanceCoverage(2007),
+)
