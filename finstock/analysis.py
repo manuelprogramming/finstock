@@ -59,6 +59,19 @@ def _row(wide: pd.DataFrame, key: str) -> pd.Series:
     return wide.loc[key] if key in wide.index else pd.Series(np.nan, index=wide.columns)
 
 
+def _debt(wide: pd.DataFrame) -> pd.Series:
+    """Financial debt (long-term plus current maturities). A company that tags no debt in any period has none
+    (Chipotle: "no outstanding borrowings"); one that tags it in some periods only stays unknown in the others."""
+    if "long_term_debt" not in wide.index and "short_term_debt" not in wide.index:
+        return pd.Series(0.0, index=wide.columns).where(_row(wide, "cash").notna())
+    return _row(wide, "long_term_debt") + _row(wide, "short_term_debt").fillna(0)
+
+
+def _investments(wide: pd.DataFrame) -> pd.Series:
+    """Short- and long-term investments in securities: cash-like, so net debt subtracts them."""
+    return _row(wide, "short_term_investments").fillna(0) + _row(wide, "long_term_investments").fillna(0)
+
+
 def metrics(wide: pd.DataFrame, periods_per_year: int = 1) -> pd.DataFrame:
     """Metrics per period. For quarterly tables (``periods_per_year=4``) growth is year-over-year and balance-to-flow
     ratios (net debt / EBITDA) are left out because they need trailing-twelve-month flows."""
@@ -68,7 +81,7 @@ def metrics(wide: pd.DataFrame, periods_per_year: int = 1) -> pd.DataFrame:
     ebitda = op + g(wide, "depreciation_amortization")
     fcf = g(wide, "operating_cash_flow") - g(wide, "capex")
     returns = g(wide, "dividends_paid").fillna(0) + g(wide, "buybacks").fillna(0)
-    net_debt = g(wide, "long_term_debt") + g(wide, "short_term_debt").fillna(0) - g(wide, "cash")
+    net_debt = _debt(wide) - g(wide, "cash") - _investments(wide)
     out = {
         "revenue_growth": revenue / revenue.shift(lag) - 1,
         "operating_margin": op / revenue,

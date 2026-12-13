@@ -41,6 +41,7 @@ from finstock import api
 api.get_financials("MCD")  # concept x fiscal year (FY2007..FY2025)
 api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
 api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, ...
+api.get_benchmark("SPY")  # S&P 500 ETF daily prices (beta, relative strength)
 api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
 api.get_financials("MCD", as_of="2019-03-01")  # point in time: only what was filed by then (every get_* has as_of)
 api.get_restatements("MCD")  # first report against the latest, per concept and period ("kpis" for the KPIs)
@@ -128,6 +129,13 @@ finstock/
                     documents.py (archived IR documents named from their first page),
                     guidance.py (release "Outlook" sections, long-term unit growth target)
 ```
+
+Net debt (`get_metrics`) is financial debt (long-term debt plus current maturities) less cash and short- and
+long-term investments in securities (`short_term_investments`, `long_term_investments`: held-to-maturity and
+available-for-sale securities first, the broader `LongTermInvestments` line last). A company that tags no debt in
+any period has none: Chipotle has had no borrowings, so its net debt is its cash and investments, negative (-$1.2B
+in FY2025). `get_note_metrics` adds the lease liabilities for the lease-adjusted view. `validate` leaves the
+investment balances out of the year-on-year outlier check: held-to-maturity bonds mature and are rebought.
 
 Extraction rules worth knowing:
 
@@ -405,11 +413,13 @@ company total: 386 checks, all within rounding.
 ## Market data and valuation
 
 Prices and rates are not in the company's publications, so they come from outside providers, kept apart from the
-reported data (`prices.csv` per ticker, `_market/rates.csv` shared). `finstock market MCD` downloads:
+reported data (`prices.csv` per ticker; `_market/rates.csv` and `_market/benchmarks.csv` shared). `finstock market
+MCD` downloads:
 
 | data | provider | access |
 |---|---|---|
 | daily prices: close, close adjusted for splits and dividends, dividends, splits | Tiingo | free API key in `TIINGO_API_KEY` |
+| the same for the benchmark SPY (S&P 500 ETF), for beta and relative strength (`api.get_benchmark`) | Tiingo | the same key |
 | US Treasury par yields: 3-month, 2-, 10- and 30-year | US Treasury (home.treasury.gov) | no key; completed years cached |
 | EUR/USD reference rate, euro area AAA 10-year yield | ECB data portal | no key |
 
@@ -551,6 +561,10 @@ What is different, and how finstock handles it:
 - **8-K periods.** Chipotle sometimes gives the quarter end itself as the event date of a results 8-K (2015-2018).
   The period rule now takes the last quarter end on or before the event date. A recrawl corrects the kind and period
   of documents already archived without downloading them again (`crawl` prints how many).
+- **Rent.** `rent_expense` is the fixed rent: minimum rentals to FY2018, operating lease cost for FY2019. Later
+  10-Ks tag only the total lease cost, so `lease_cost_total` carries the whole series: minimum plus contingent
+  rentals to FY2018, then `LeaseCost` (fixed, variable and short-term lease cost), $0.10B (FY2009) to $0.67B
+  (FY2025).
 - **Known differences.** The deferred tax table has a "Valuation allowance" line that federal + state + foreign
   leave out (7 years). SEC's company facts keep the FY2020 10-K's sign error for FY2018 income tax. The 2006 releases
   (before the coverage period) differ by two closures from the change in the restaurant count.

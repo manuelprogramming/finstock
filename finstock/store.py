@@ -9,7 +9,7 @@ import pandas as pd
 
 from .parse.guidance import GUIDANCE_COLUMNS
 from .parse.kpis import KPI_COLUMNS
-from .parse.market import PRICE_COLUMNS, RATE_COLUMNS
+from .parse.market import BENCHMARK_COLUMNS, PRICE_COLUMNS, RATE_COLUMNS
 from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS, SEGMENT_VERSION_COLUMNS, VERSION_COLUMNS
 from .parse.text import DOCUMENT_COLUMNS
 
@@ -160,6 +160,25 @@ def load_rates(root: str | Path | None = None) -> pd.DataFrame:
     if not path.exists():
         return pd.DataFrame(columns=RATE_COLUMNS)
     return pd.read_csv(path, dtype={"date": str, "series": str, "source": str})[RATE_COLUMNS]
+
+
+def benchmarks_path(root: str | Path | None = None) -> Path:
+    return market_dir(root) / "benchmarks.csv"
+
+
+def save_benchmarks(benchmarks: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = benchmarks_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    benchmarks.to_csv(path, index=False)
+    return path
+
+
+def load_benchmarks(root: str | Path | None = None) -> pd.DataFrame:
+    """Daily prices of the market benchmarks (``parse.market.BENCHMARKS``); empty until ``finstock market`` runs."""
+    path = benchmarks_path(root)
+    if not path.exists():
+        return pd.DataFrame(columns=BENCHMARK_COLUMNS)
+    return pd.read_csv(path, dtype={"symbol": str, "date": str, "source": str})[BENCHMARK_COLUMNS]
 
 
 def guidance_path(ticker: str, root: str | Path | None = None) -> Path:

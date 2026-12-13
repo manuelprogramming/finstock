@@ -10,6 +10,7 @@
 >>> api.search_documents("MCD", "loyalty", ["transcript"])   # text of transcripts, decks, letters, filings
 >>> api.get_restatements("MCD")          # values a later filing changed: first report against the latest
 >>> api.get_financials("MCD", as_of="2019-03-01")   # point in time: only what was filed by then
+>>> api.get_benchmark("SPY")             # S&P 500 ETF daily prices, for beta and relative strength
 >>> api.get_valuation("MCD")              # price, market cap, P/E, EV/EBITDA, yields (needs `finstock market`)
 """
 
@@ -29,6 +30,7 @@ from .plugin import NOTE_STATEMENTS
 from .registry import get_plugin, tickers
 from .store import (
     data_dir,
+    load_benchmarks,
     load_documents,
     load_facts,
     load_guidance,
@@ -54,6 +56,7 @@ __all__ = [
     "get_schedules",
     "get_prices",
     "get_rates",
+    "get_benchmark",
     "get_restatements",
     "get_segment_facts",
     "get_segments",
@@ -293,6 +296,16 @@ def get_prices(
     """Daily prices: date index; close as traded, adj_close (splits and dividends), dividend, split, volume."""
     prices = _until(load_prices(ticker, root), as_of)
     return prices[prices["source"] == source].drop(columns="source").set_index("date")
+
+
+def get_benchmark(
+    symbol: str = "SPY", source: str = "tiingo", root: str | Path | None = None, as_of: str | None = None
+) -> pd.DataFrame:
+    """Daily prices of a market benchmark (SPY, the S&P 500 ETF): date index; close, adj_close (dividends
+    reinvested, for total returns), dividend, split, volume. Empty until ``finstock market`` has run."""
+    rows = _until(load_benchmarks(root), as_of)
+    rows = rows[(rows["symbol"] == symbol.upper()) & (rows["source"] == source)]
+    return rows.drop(columns=["symbol", "source"]).set_index("date").sort_index()
 
 
 def get_rates(root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:

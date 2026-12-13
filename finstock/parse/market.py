@@ -26,6 +26,8 @@ import pandas as pd
 
 PRICE_COLUMNS = ["date", "source", "close", "adj_close", "dividend", "split", "volume"]
 RATE_COLUMNS = ["date", "series", "value", "source"]
+BENCHMARK_COLUMNS = ["symbol", *PRICE_COLUMNS]  # market indexes (ETFs) shared by every company
+BENCHMARKS = ("SPY",)  # S&P 500 (SPDR ETF): beta, relative strength and excess returns
 
 TREASURY_SERIES = {"3 Mo": "treasury_3m", "2 Yr": "treasury_2y", "10 Yr": "treasury_10y", "30 Yr": "treasury_30y"}
 ECB_SERIES = {  # ECB data portal key -> series

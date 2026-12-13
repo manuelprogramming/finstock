@@ -85,6 +85,8 @@ def cmd_market(args: argparse.Namespace) -> int:
     rep = pipeline.update_market(args.ticker, args.since, args.data)
     if rep.prices:
         print(f"[tiingo] {rep.prices:,} daily prices, {rep.first} to {rep.last}")
+    for symbol, n in sorted(rep.benchmarks.items()):
+        print(f"[benchmark] {symbol}: {n:,} daily prices")
     for series, n in sorted(rep.rates.items()):
         print(f"[rates] {series}: {n:,} days")
     for err in rep.errors:

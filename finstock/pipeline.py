@@ -32,9 +32,11 @@ from .store import (
     facts_path,
     guidance_path,
     kpis_path,
+    load_benchmarks,
     load_prices,
     load_rates,
     market_dir,
+    save_benchmarks,
     save_documents,
     save_facts,
     save_guidance,
@@ -377,13 +379,15 @@ class MarketReport:
     first: str = ""
     last: str = ""
     rates: dict[str, int] = field(default_factory=dict)  # series -> observations stored
+    benchmarks: dict[str, int] = field(default_factory=dict)  # symbol -> days stored
     errors: list[str] = field(default_factory=list)
 
 
 def update_market(
     ticker: str, since: str = "2000-01-01", root: str | Path | None = None, fetcher: Fetcher | None = None
 ) -> MarketReport:
-    """Download daily prices (Tiingo) for ``ticker`` and the shared rates (Treasury, ECB) since ``since``.
+    """Download daily prices (Tiingo) for ``ticker``, the shared benchmarks (SPY) and rates (Treasury, ECB) since
+    ``since``.
 
     Prices are re-downloaded in one request each time (dividend adjustments change the whole adjusted series);
     completed Treasury years are cached. A missing Tiingo key or a failing provider is reported, not fatal.
@@ -399,6 +403,15 @@ def update_market(
         report.prices, report.first, report.last = len(new), new["date"].min(), new["date"].max()
     except (FetchError, market.MarketDataError) as exc:
         report.errors.append(f"tiingo: {exc}")
+    for symbol in market.BENCHMARKS if not report.errors else ():  # without a Tiingo key: reported once above
+        try:
+            new = market_source.tiingo_prices(fetch, symbol, since).assign(symbol=symbol)
+            old = load_benchmarks(root)
+            kept = old[(old["symbol"] != symbol) | (old["source"] != "tiingo")]
+            save_benchmarks(market.merge(kept, new, ["symbol", "source", "date"])[market.BENCHMARK_COLUMNS], root)
+            report.benchmarks[symbol] = len(new)
+        except (FetchError, market.MarketDataError) as exc:
+            report.errors.append(f"tiingo {symbol}: {exc}")
     frames = []
     for name, get in (
         ("treasury", lambda: market_source.treasury(fetch, int(since[:4]), market_dir(root) / "raw")),

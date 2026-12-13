@@ -68,9 +68,14 @@ def quarter_checks(facts: pd.DataFrame, concepts: dict[str, Concept]) -> list[Ch
     return out
 
 
+# Securities bought and held to maturity move by more than half from year to year as they mature and are rebought
+# (Chipotle): treasury management, not a change in the business.
+NO_OUTLIER_CHECK = frozenset({"short_term_investments", "long_term_investments"})
+
+
 def outlier_checks(annual: pd.DataFrame, threshold: float = 0.5) -> list[Check]:
     out = []
-    for concept in annual.index:
+    for concept in annual.index.difference(sorted(NO_OUTLIER_CHECK), sort=False):
         row = annual.loc[concept].dropna()
         for prev, cur in zip(row.index[:-1], row.index[1:], strict=True):
             a, b = row[prev], row[cur]

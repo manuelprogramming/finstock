@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from finstock import pipeline, validate
+from finstock import api, pipeline, validate
 from finstock.crawl import market as market_source
 from finstock.crawl.http import Response
 from finstock.parse import market
@@ -92,12 +92,16 @@ def test_update_market_and_import(tmp_path, monkeypatch):
     assert len([u for u, _ in fetch.calls if "treasury" in u]) == 2  # 2024 and 2025
     assert (tmp_path / "_market" / "raw" / "treasury-2024.csv").exists()
     assert set(load_rates(tmp_path)["series"]) >= {"treasury_10y", "eur_usd", "euro_aaa_10y"}
+    spy = api.get_benchmark("SPY", root=tmp_path)
+    assert len(spy) == 2 and spy.index[-1] == "2024-12-31"
+    assert len(api.get_benchmark("SPY", root=tmp_path, as_of="2024-12-30")) == 1
 
     # A completed year comes from the cache; prices are merged, not duplicated.
     fetch2 = FakeFetcher()
     pipeline.update_market("MCD", "2024-01-01", tmp_path, fetch2)
     assert len([u for u, _ in fetch2.calls if "treasury" in u]) == 1
     assert len(load_prices("MCD", tmp_path)) == 2
+    assert len(api.get_benchmark("SPY", root=tmp_path)) == 2
 
     csv = tmp_path / "mcd_us_d.csv"
     csv.write_bytes(b"Date,Open,High,Low,Close,Volume\n2024-12-30,1,1,1,280.0,5\n2024-12-31,1,1,1,279.9,5\n")

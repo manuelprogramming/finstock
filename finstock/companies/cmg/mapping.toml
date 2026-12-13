@@ -5,3 +5,18 @@
 # Until 2017 Chipotle's only revenue was food and beverage sales, tagged us-gaap:FoodAndBeverageRevenue without a
 # total; from 2018 (delivery service revenue) us-gaap:Revenues is the total and food and beverage one of its lines.
 tags = ["us-gaap:Revenues", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:FoodAndBeverageRevenue"]
+
+# --- Notes ---------------------------------------------------------------------------------------------------------
+[concepts.rent_expense]
+# Fixed rent: the operating lease cost (ASC 842, tagged for FY2019 only); before, the minimum rentals. From FY2020
+# the filings tag only the total lease cost (lease_cost_total).
+label = "Operating lease cost (rent)"
+statement = "leases"
+tags = ["us-gaap:OperatingLeaseCost", "us-gaap:OperatingLeasesRentExpenseMinimumRentals"]
+
+[concepts.lease_cost_total]
+label = "Total lease cost (incl. variable rent)"
+statement = "leases"
+# From FY2019 the lease note's total; before, minimum plus contingent rentals.
+tags = ["us-gaap:LeaseCost"]
+components = ["us-gaap:OperatingLeasesRentExpenseMinimumRentals", "us-gaap:OperatingLeasesRentExpenseContingentRentals"]
