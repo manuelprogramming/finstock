@@ -313,13 +313,17 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
         kpis = latest_kpis(found)
         report.kpis = len(kpis)
         _save(report, "kpis", kpis_path(plugin.ticker, root), lambda: save_kpis(plugin.ticker, kpis, root))
+    documents = extract_texts(archive, report)
     if plugin.guidance_kinds:
         guidance = guidance_table(guidance_rows)
+        # A website document listed without a date: the date it gives itself (``extract_texts``).
+        dated = documents.loc[documents["published"] != "", ["url", "published"]].drop_duplicates("url")
+        undated = guidance["filed"].fillna("") == ""
+        guidance.loc[undated, "filed"] = guidance.loc[undated, "url"].map(dated.set_index("url")["published"])
         report.guidance = len(guidance)
         _save(
             report, "guidance", guidance_path(plugin.ticker, root), lambda: save_guidance(plugin.ticker, guidance, root)
         )
-    documents = extract_texts(archive, report)
     save_documents(plugin.ticker, documents, root)
     return table, report
 
@@ -354,6 +358,9 @@ def extract_texts(archive: Archive, report: ExtractReport) -> pd.DataFrame:
                 tmp.write_text(doc_text.PAGE_BREAK.join(pages))
                 tmp.replace(target)
         note = note or doc_text.note_for(pages, pub.path)
+        published = pub.published or ""
+        if not published and (published := doc_text.header_date(pages, pub.period_end or "")):
+            note = "; ".join(filter(None, [note, "date read from the document"]))
         report.text_documents += bool(pages)
         report.text_pages += len(pages)
         rows.append(
@@ -363,7 +370,7 @@ def extract_texts(archive: Archive, report: ExtractReport) -> pd.DataFrame:
                 "source": pub.source,
                 "title": pub.title,
                 "period_end": pub.period_end or "",
-                "published": pub.published or "",
+                "published": published,
                 "pages": len(pages),
                 "chars": sum(len(p) for p in pages),
                 "text_path": f"text/{pub.sha256}.txt" if pages else "",

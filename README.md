@@ -29,6 +29,7 @@ uv run finstock show MCD --quarterly --results # release tables: revenues, margi
 uv run finstock show MCD --guidance            # outlook (capex, tax rate, margin, ...) against reported results
 uv run finstock show MCD --notes               # 10-K notes: debt, leases, share-based pay, taxes, employees, schedules
 uv run finstock show MCD --quality             # ROIC in both lease views, growth split, unit economics, guidance record
+uv run finstock show MCD --market              # returns, trend, vs SPY and peers, beta, valuation bands, event reactions
 uv run finstock search MCD "loyalty" --kind transcript   # text of every archived document (filings, decks, letters)
 export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
 uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
@@ -118,7 +119,8 @@ finstock/
                     kpis.py (plugin rules, restatements, release results), market.py, guidance.py, notes.py,
                     coverage.py (periods without a core KPI or guidance)
   analysis/         metrics.py (margins, FCF, net debt), leases.py (lease debt, estimated before ASC 842),
-                    quality.py (returns on capital, growth split, unit economics, guidance track record)
+                    quality.py (returns on capital, growth split, unit economics, guidance track record),
+                    behaviour.py (market behaviour: returns, trend, beta, valuation bands, event reactions)
   store.py          facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/,
                     and every filed version: fact_versions.csv, segment_versions.csv, kpi_versions.csv
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
@@ -454,6 +456,13 @@ dividends). 2000 does not: Tiingo has a $0.46875 dividend on 13 September 2000 t
 dividend was the $0.215 annual one in November), so Tiingo's adjusted closes before that day are 1.7% low. Traded
 closes, and so the valuation, are unaffected; only total returns measured from before that date are.
 
+A website document listed without a date is dated by `extract` from its own header, when it has one of the known
+formats: an IR news release ("NEWS RELEASE <headline> 9/13/2022"), a FactSet transcript ("... CallStreet, LLC
+13-Sep-2022"), an event transcript ("11 - 02 - 2023 ...") or a call cover page ("Date: March 16, 2022"). Only the
+start of the first page counts, and a date more than about 18 months from the document's period is ignored. These
+documents carry the note "date read from the document" in `documents.csv`, and guidance read from them takes the
+same date, so it also appears in `as_of` views. For Starbucks this dates 62 documents, mostly transcripts.
+
 ## Business quality
 
 `show --quality` and `api.get_quality` (metric x fiscal year) use the reported figures only: no prices, no
@@ -487,6 +496,30 @@ assumptions. `as_of` gives the table as it could have been built on that day.
 Starbucks' invested capital is small, so its ROIC without leases is extreme. Equity has been negative since its
 buybacks, and Nestle's $7B up-front royalty payment (deferred revenue) funds assets. The lease-adjusted ROIC
 (12-33% since FY2015) is the comparable figure.
+
+## Market behaviour
+
+`show --market` and the `api` functions below describe how the stock has traded. They forecast nothing: there are
+no trading signals, chart patterns or oscillators (finstock stores closing prices only). Returns use adjusted
+closes, so they include dividends; the benchmark is SPY. Every function takes `as_of`.
+
+- `get_price_history`: daily series for charts: total-return index and SPY's, relative strength, 50- and 200-day
+  averages, drawdown from the peak, 60-day volatility, 1-year beta.
+- `get_market_summary`: 1-12 month returns, momentum (12 months, skipping the last), the 12-month return over SPY
+  and over each other company, trend, distance from the 52-week high, volatility, 5-year beta (monthly returns),
+  drawdowns.
+- `get_valuation_bands(ticker, "pe")`: a quarterly multiple against the 10-90% range of its own previous 10 years.
+  Only earlier quarters count, so there is no hindsight; loss quarters have no P/E and are left out. The band uses
+  quarter-end prices: McDonald's P/E of 18 at Q3 2026 (below every earlier quarter) came at $231, and the stock has
+  since recovered to $284.
+- `get_events` and `get_event_reactions`: results releases, guidance raised or cut, and long-term targets, each
+  with the return over SPY from the close before the event day to the close of the day after, then over the next
+  20 trading days. Most guidance changes come out with the results, so their reaction is the same move
+  (`with_results`). Starbucks' 2022 Investor Day (13 September) and 2023 Reinvention Update (2 November, with
+  the Q4 results) are dated from the documents themselves (below).
+
+The typical reaction to results (the median move over SPY, either way) is about 2% for McDonald's, 3% for Starbucks
+and 6% for Chipotle.
 
 ## Starbucks (SBUX)
 

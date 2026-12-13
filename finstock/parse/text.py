@@ -24,6 +24,46 @@ SPARSE_CHARS_PER_PAGE = 200  # fewer on average: slides that are pictures
 _SPACE = re.compile(r"\s+")
 
 
+_MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MONTHS = {m: i for i, m in enumerate(_MONTH_NAMES, 1)}
+_HEADER_DATES = [  # (pattern, order of the groups) - only formats that date the document itself, at its start
+    # IR news release PDF, sometimes after a photo caption
+    (
+        re.compile(
+            r"^(?:.{0,300}?\(Photo: [^)]{1,40}\) )?NEWS RELEASE"
+            r"\b.{0,300}?\b(\d{1,2})/(\d{1,2})/(20\d\d)\b"
+        ),
+        "mdy",
+    ),
+    (re.compile(r"^Corrected Transcript .{0,120}?LLC (\d{2})-([A-Z][a-z]{2})-(20\d\d)\b"), "dby"),  # FactSet
+    (re.compile(r"^(\d{2}) - (\d{2}) - (20\d\d) "), "mdy"),  # event transcript header
+    (re.compile(r"^.{0,200}?Date: ([A-Z][a-z]+) (\d{1,2}), (20\d\d)\b"), "bdy"),  # conference-call cover page
+]
+HEADER_DATE_WINDOW_DAYS = 550  # a header date further than this from the document's period is not trusted
+
+
+def header_date(pages: list[str], period_end: str = "") -> str:
+    """The date a document gives itself at the top of its first page (ISO), for documents a website listed without
+    one; "" if none of the known header formats is there or the date is far from ``period_end``."""
+    if not pages:
+        return ""
+    start = _SPACE.sub(" ", pages[0][:600]).strip()
+    for pattern, order in _HEADER_DATES:
+        m = pattern.search(start)
+        if not m:
+            continue
+        parts = dict(zip(order, m.groups(), strict=True))
+        month = _MONTHS.get(parts["b"][:3].lower()) if "b" in parts else int(parts["m"])
+        try:
+            date = pd.Timestamp(year=int(parts["y"]), month=month or 0, day=int(parts["d"]))
+        except (TypeError, ValueError):
+            continue
+        if period_end and abs((date - pd.Timestamp(period_end)).days) > HEADER_DATE_WINDOW_DAYS:
+            return ""
+        return date.strftime("%Y-%m-%d")
+    return ""
+
+
 def paragraphs(content: bytes) -> list[str]:
     """The text blocks of an HTML document in reading order (paragraphs, list items, innermost divs and cells).
 

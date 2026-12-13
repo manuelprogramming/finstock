@@ -222,6 +222,46 @@ def cmd_restatements(args: argparse.Namespace) -> int:
     return 0
 
 
+def print_market(ticker: str, labels: dict[str, str], args: argparse.Namespace) -> None:
+    """Market behaviour: the snapshot, P/E and EV/EBITDA against their own 10 years, and the event reactions."""
+    summary = api.get_market_summary(ticker, root=args.data)
+    if summary.empty:
+        print("\n[Market behaviour] no prices: run `finstock market` first")
+        return
+    print(f"\n[Market behaviour] on {summary['date']}")
+    for key, value in summary.drop("date").items():
+        label = labels.get(key) or f"12-month return over {key.removeprefix('excess_12m_').upper()}"
+        if key in ("close", "beta_5y", "above_ma_200"):
+            text = f"{value:,.2f}"
+        else:
+            text = f"{value:.1%}" if key.startswith(("volatility", "spy_volatility")) else f"{value:+.1%}"
+        print(f"  {label:42s} {'' if pd.isna(value) else text:>9s}")
+    print("\n[Valuation against its own previous 10 years] (percentile: share of those quarters below today)")
+    for multiple in ("pe", "ev_ebitda"):
+        band = api.get_valuation_bands(ticker, multiple, root=args.data).dropna(subset=["p50"])
+        if len(band):
+            last = band.iloc[-1]
+            print(
+                f"  {labels.get(multiple, multiple):30s} {band.index[-1]}  {last.value:6.1f}   10-90%: {last.p10:5.1f}"
+                f" - {last.p90:5.1f}   median {last.p50:5.1f}   percentile {last.percentile:4.0%}"
+            )
+    reactions = api.get_event_reactions(ticker, root=args.data)
+    if reactions.empty:
+        return
+    print("\n[Reaction to events] return over SPY, close before the event day to the day after; then 20 days")
+    by_type = reactions.groupby("type")[["excess_event", "excess_drift"]]
+    stats = by_type.agg(["count", "mean", lambda x: x.abs().median()])
+    for kind, r in stats.iterrows():
+        print(
+            f"  {kind:9s} {int(r.iloc[0]):4d} events   mean {r.iloc[1]:+6.1%}   typical move (median abs.) "
+            f"{r.iloc[2]:5.1%}   next 20 days mean {r.iloc[4]:+6.1%}"
+        )
+    print("  latest:")
+    for r in reactions.tail(args.last or 8).itertuples():
+        mixed = " (on a results day)" if r.with_results else ""
+        print(f"    {r.date}  {r.type:8s} {r.excess_event:+6.1%}  {str(r.detail)[:70]}{mixed}")
+
+
 def print_track_record(record: pd.DataFrame, labels: dict[str, str]) -> None:
     """One line per guidance item: years with a result, share within the latest / first guidance, median miss."""
     if record.empty:
@@ -305,6 +345,8 @@ def cmd_show(args: argparse.Namespace) -> int:
         print("\n[Business quality] (money in millions, per-unit figures in thousands)")
         print_table(api.get_quality(args.ticker, args.data), labels, args.last, None)
         print_track_record(api.get_guidance_record(args.ticker, args.data), labels | api.guidance_labels(args.ticker))
+    if args.market:
+        print_market(args.ticker, labels, args)
     if args.segments:
         print()
         print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
@@ -501,6 +543,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--countries", action="store_true", help="with --kpis: restaurant counts by country too")
     p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
     p.add_argument("--valuation", action="store_true", help="price, market cap, P/E, EV/EBITDA, yields")
+    p.add_argument(
+        "--market",
+        action="store_true",
+        help="returns, momentum, vs SPY and peers, volatility, beta, valuation bands, reactions to events",
+    )
     p.add_argument(
         "--quality", action="store_true", help="ROIC (both lease views), growth split, unit economics, guidance record"
     )

@@ -7,9 +7,9 @@ Status as of 2026-12-13.
 |---|---|---|
 | Data validity | Every filed version kept, `as_of` views, amendments, IR recheck | done (7c43939) |
 | 0 | Fix the inputs | done (bb0b8d2) |
-| 1 | Business quality | built, not committed |
-| 1b | Market behaviour | next |
-| 2 | What the price implies (reverse DCF, the first model plugin) | open |
+| 1 | Business quality | done (7f9fab7) |
+| 1b | Market behaviour | built, not committed |
+| 2 | What the price implies (reverse DCF, the first model plugin) | next |
 | 3 | Scenarios (scenario DCF, the second model plugin) | open |
 | 4 | Peers | open |
 | 5 | API for the emfin dashboard | open |
@@ -50,7 +50,7 @@ Status as of 2026-12-13.
 - Chipotle's rent (`rent_expense`, `lease_cost_total`) and its prices.
 - SPY as the market benchmark (`api.get_benchmark`).
 
-## Phase 1: business quality (built)
+## Phase 1: business quality (done)
 
 Reported figures only, no market data, no assumptions. `show --quality`, `api.get_quality`,
 `api.get_guidance_record`.
@@ -63,7 +63,7 @@ Reported figures only, no market data, no assumptions. `show --quality`, `api.ge
 - **Guidance track record:** hit rate per item, median miss against the midpoint, how often guidance was raised or
   cut.
 
-## Phase 1b: market behaviour (next)
+## Phase 1b: market behaviour (built)
 
 Descriptive only: no trading signals, no chart patterns, no RSI or MACD. Candlesticks would need open, high and low
 prices, which finstock doesn't store.
@@ -73,6 +73,10 @@ prices, which finstock doesn't store.
 - Volatility, beta and drawdowns.
 - Valuation bands against each stock's own history.
 - The price reaction around every results release, guidance change and long-term target date.
+
+Built as `show --market` and `api.get_price_history`, `get_market_summary`, `get_valuation_bands`, `get_events`,
+`get_event_reactions`. Website documents without a listed date are dated from their own header, which dates
+Starbucks' 2022 Investor Day (13 Sep) and 2023 Reinvention Update (2 Nov).
 
 ## Phase 2: what the price implies
 

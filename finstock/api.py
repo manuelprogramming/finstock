@@ -13,6 +13,8 @@
 >>> api.get_benchmark("SPY")             # S&P 500 ETF daily prices, for beta and relative strength
 >>> api.get_quality("MCD")                # ROIC (both lease views), growth split, unit economics
 >>> api.get_guidance_record("MCD")        # how often guidance was met, raised or cut
+>>> api.get_market_summary("MCD")         # returns, momentum, vs SPY and peers, volatility, beta, drawdowns
+>>> api.get_event_reactions("MCD")        # the stock against SPY around releases, guidance changes, targets
 >>> api.get_valuation("MCD")              # price, market cap, P/E, EV/EBITDA, yields (needs `finstock market`)
 """
 
@@ -23,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import analysis
+from .analysis import behaviour
 from .analysis import leases as lease_tables
 from .analysis import quality as quality_tables
 from .parse import guidance as guidance_tables
@@ -61,6 +64,11 @@ __all__ = [
     "get_prices",
     "get_rates",
     "get_quality",
+    "get_price_history",
+    "get_market_summary",
+    "get_valuation_bands",
+    "get_events",
+    "get_event_reactions",
     "get_guidance_record",
     "get_benchmark",
     "get_restatements",
@@ -211,6 +219,54 @@ def get_quality(ticker: str, root: str | Path | None = None, as_of: str | None =
     comps = quarterly.loc[("comparable_sales", "total")] if ("comparable_sales", "total") in quarterly.index else None
     metrics = get_metrics(ticker, "annual", root, as_of)
     return quality_tables.quality(annual, metrics, leases, kpis, sales, comps)
+
+
+def _prices(ticker: str, root: str | Path | None, as_of: str | None) -> pd.DataFrame:
+    return get_prices(ticker, root=root, as_of=as_of).sort_index()
+
+
+def get_price_history(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
+    """Daily series for charts (index: ISO date): close, total-return index and SPY's (100 on the first common
+    day), relative strength, 50/200-day averages, drawdown, 60-day volatility, 1-year beta. Needs ``finstock
+    market``."""
+    return behaviour.history(_prices(ticker, root, as_of), get_benchmark("SPY", root=root, as_of=as_of))
+
+
+def get_market_summary(
+    ticker: str, peers: list[str] | None = None, root: str | Path | None = None, as_of: str | None = None
+) -> pd.Series:
+    """Snapshot on the last trading day (by ``as_of``): trailing returns, 12-1 momentum, excess return over SPY and
+    each peer (default: the other companies with prices), trend, distance from the 52-week high, volatility, 5-year
+    beta, drawdowns."""
+    if peers is None:
+        peers = [t for t in tickers() if t != ticker.upper()]
+    peer_prices = {p: _prices(p, root, as_of) for p in peers}
+    peer_prices = {p: df for p, df in peer_prices.items() if len(df)}
+    spy = get_benchmark("SPY", root=root, as_of=as_of)
+    return behaviour.summary(_prices(ticker, root, as_of), spy, peer_prices)
+
+
+def get_valuation_bands(
+    ticker: str, multiple: str = "pe", root: str | Path | None = None, as_of: str | None = None
+) -> pd.DataFrame:
+    """Quarter x (value, p10..p90 of the previous 10 years, percentile, quarters of history) for a quarterly
+    multiple from ``get_valuation`` ("pe", "ev_ebitda", "fcf_yield", ...)."""
+    valuation = get_valuation(ticker, "quarterly", root, as_of)
+    if multiple not in valuation.index:
+        return pd.DataFrame(columns=behaviour.BAND_COLUMNS)
+    return behaviour.bands(pd.to_numeric(valuation.loc[multiple], errors="coerce"))
+
+
+def get_events(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
+    """Dated events for chart markers: results releases, guidance raised or cut, long-term targets."""
+    return behaviour.events(get_documents(ticker, root, as_of), _guidance(ticker, root, as_of))
+
+
+def get_event_reactions(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
+    """Each event with the stock's return over SPY from the close before it to the day after, and over the next
+    20 trading days."""
+    spy = get_benchmark("SPY", root=root, as_of=as_of)
+    return behaviour.reactions(get_events(ticker, root, as_of), _prices(ticker, root, as_of), spy)
 
 
 def get_guidance_record(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
@@ -372,6 +428,7 @@ def labels(ticker: str) -> dict[str, str]:
         {k: c.label for k, c in plugin.concepts().items()}
         | analysis.METRIC_LABELS
         | quality_tables.QUALITY_LABELS
+        | behaviour.SUMMARY_LABELS
         | plugin.extra_labels
         | market.VALUATION_LABELS
         | notes.NOTE_METRIC_LABELS
