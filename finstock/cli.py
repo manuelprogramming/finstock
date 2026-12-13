@@ -55,8 +55,12 @@ def cmd_crawl(args: argparse.Namespace) -> int:
     sources = plugin.sources() if args.source == "all" else [args.source]
     rc = 0
     for source in sources:
-        rep = pipeline.crawl(args.ticker, source, args.since, args.data, limit=args.limit)
+        rep = pipeline.crawl(args.ticker, source, args.since, args.data, limit=args.limit, recheck=args.recheck)
         print(f"[{source}] found {rep.found}, downloaded {len(rep.downloaded)}, already archived {rep.skipped}")
+        if rep.rechecked:
+            print(f"[{source}] rechecked {rep.rechecked} archived documents: {len(rep.revised)} changed")
+            for url in rep.revised:
+                print(f"[{source}]   changed: {url} (both versions kept; run `finstock extract`)")
         if rep.relabelled:
             print(f"[{source}] corrected the kind or period of {len(rep.relabelled)} archived documents")
         for err in rep.errors:
@@ -97,7 +101,10 @@ def cmd_prices_import(args: argparse.Namespace) -> int:
 
 def cmd_extract(args: argparse.Namespace) -> int:
     table, rep = pipeline.extract(args.ticker, args.data)
-    print(f"parsed {rep.documents} documents -> {rep.facts} facts, {rep.segment_facts} business-segment facts")
+    print(
+        f"parsed {rep.documents} documents -> {rep.facts} facts ({rep.fact_versions} filed values),"
+        f" {rep.segment_facts} business-segment facts"
+    )
     if rep.kpi_documents or rep.kpi_skipped:
         print(f"read {rep.kpi_documents} documents -> {rep.kpis} operating KPIs")
     for s in rep.kpi_skipped:
@@ -181,7 +188,34 @@ def cmd_validate(args: argparse.Namespace) -> int:
         if c.status != "ok" or args.verbose:
             print(f"{c.status.upper():4s} {c.period:8s} {c.name}: {c.detail}")
     print(f"{counts['ok']} ok, {counts['warn']} warnings, {counts['fail']} failed")
+    restated = [(api.get_restatements(args.ticker, t, args.data)["kind"] == "value").sum() for t in ("facts", "kpis")]
+    print(f"{restated[0]} facts and {restated[1]} KPIs restated since first reported (`finstock restatements`)")
     return 1 if counts["fail"] else 0
+
+
+def cmd_restatements(args: argparse.Namespace) -> int:
+    """Values a later filing or report changed, newest change first."""
+    table = "kpis" if args.kpis else "facts"
+    found = api.get_restatements(args.ticker, table, args.data)
+    if args.item:
+        found = found[found["item"] == args.item]
+    signs = int((found["kind"] == "sign").sum())
+    if found.empty or (not args.signs and signs == len(found)):
+        print("no restated values" + (f" ({signs} sign corrections: --signs)" if signs else ""))
+        return 0
+    found = found.sort_values(["filed", "item", "end"], ascending=[False, True, True])
+    if not args.signs:
+        found = found[found["kind"] != "sign"]
+    cols = ["item", "segment", "start", "end", "first_value", "first_filed", "value", "filed", "form", "change"]
+    if table == "facts":
+        cols = [c for c in cols if c != "segment"] + ["tag_changed"]
+    shown = {"display.width": 200, "display.max_rows": args.limit, "display.float_format": "{:,.4g}".format}
+    with pd.option_context(*(x for kv in shown.items() for x in kv)):
+        print(found[cols].head(args.limit).to_string(index=False))
+    shown = f" (first {args.limit} shown)" if len(found) > args.limit else ""
+    hidden = "" if args.signs or not signs else f"; {signs} sign corrections (--signs)"
+    print(f"{len(found)} restated values{shown}{hidden}")
+    return 0
 
 
 NOTE_TITLES = {"debt": "Debt", "leases": "Leases", "sbc": "Share-based compensation", "tax": "Income taxes"}
@@ -387,6 +421,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source", default="edgar", choices=["edgar", "edgar-8k", "ir", "wayback", "all"])
     p.add_argument("--since", default="", help="only publications for periods ending on/after this ISO date")
     p.add_argument("--limit", type=int, help="download at most this many new documents")
+    p.add_argument(
+        "--recheck",
+        action="store_true",
+        help="fetch archived website documents again and keep a new version where the text changed (slow)",
+    )
     p.set_defaults(func=cmd_crawl)
 
     p = sub.add_parser("import", help="add documents downloaded by hand (e.g. from an IR site that blocks crawlers)")
@@ -421,6 +460,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ticker")
     p.add_argument("--no-edgar", dest="edgar", action="store_false")
     p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("restatements", help="values whose latest report differs from the first one")
+    p.add_argument("ticker")
+    p.add_argument("--kpis", action="store_true", help="operating KPIs instead of statement and note facts")
+    p.add_argument("--item", help="one concept or KPI key, e.g. revenue")
+    p.add_argument("--signs", action="store_true", help="also list sign corrections (a filing's sign error set right)")
+    p.add_argument("--limit", type=int, default=60, help="print at most this many (default 60)")
+    p.set_defaults(func=cmd_restatements)
 
     p = sub.add_parser("show", help="print statements and metrics")
     p.add_argument("ticker")

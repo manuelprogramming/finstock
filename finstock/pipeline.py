@@ -7,6 +7,7 @@ import logging
 import mimetypes
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -23,8 +24,8 @@ from .parse import text as doc_text
 from .parse.changes import Changes
 from .parse.guidance import guidance_table
 from .parse.ixbrl import IxbrlError, parse_xbrl
-from .parse.kpis import kpi_table
-from .parse.normalize import facts_table, segment_facts_table
+from .parse.kpis import kpi_versions, latest_kpis
+from .parse.normalize import fact_versions, latest_facts, latest_segments, segment_fact_versions
 from .registry import get_plugin
 from .store import (
     data_dir,
@@ -41,6 +42,7 @@ from .store import (
     save_prices,
     save_rates,
     save_segments,
+    save_versions,
     segments_path,
 )
 
@@ -69,6 +71,8 @@ class CrawlReport:
     downloaded: list[str] = field(default_factory=list)
     skipped: int = 0
     relabelled: list[str] = field(default_factory=list)  # archived documents whose kind or period was corrected
+    rechecked: int = 0  # archived website documents fetched again (``recheck``)
+    revised: list[str] = field(default_factory=list)  # of those, the ones whose text had changed
     errors: list[str] = field(default_factory=list)
 
 
@@ -79,7 +83,11 @@ def crawl(
     root: str | Path | None = None,
     fetch: Fetcher | None = None,
     limit: int | None = None,
+    recheck: bool = False,
 ) -> CrawlReport:
+    """Download the publications ``source`` lists that are not archived yet. ``recheck`` (website documents only):
+    fetch the archived ones again and keep a new version where the text changed; SEC filings and Wayback captures
+    never change, a filing is corrected by an amendment."""
     plugin = get_plugin(ticker)
     # SEC allows 10 requests a second; the Wayback Machine throttles bursts, so it gets the slowest pace.
     interval = 0.25 if source.startswith("edgar") else 2.0 if source == "wayback" else 1.0
@@ -98,6 +106,12 @@ def crawl(
             if archive.relabel(ref):
                 report.relabelled.append(ref.url)
             report.skipped += 1
+            if recheck and archive.get(ref.url).source == "ir":
+                try:
+                    _recheck(fetch, archive, ref, report)
+                except AccessDenied as exc:
+                    report.errors.append(f"{exc}. {_blocked_hint(source)}")
+                    break
             continue
         if limit is not None and len(report.downloaded) >= limit:
             break
@@ -114,12 +128,47 @@ def crawl(
             content, content_type = _whole_capture(fetch, ref, content, content_type, report)
             if ref.url in archive and not wayback.is_complete(content, ref.url):
                 continue  # already stored, and no capture is any better
-        archive.add(ref, content, content_type)
+        archive.add(plugin.classify_download(ref, content), content, content_type)
         report.downloaded.append(ref.url)
         log.info("downloaded %s %s", ref.kind, ref.url)
     if report.relabelled:
         archive.save()
     return report
+
+
+def _recheck(fetch: Fetcher, archive: Archive, ref: PublicationRef, report: CrawlReport) -> None:
+    """Fetch an archived website document again; a changed text (not only markup) is kept as a new version. A failed
+    fetch is noted and the next document tried; a refusal (``AccessDenied``) ends the crawl."""
+    try:
+        resp = fetch.get(ref.fetch_url or ref.url)
+    except FetchError as exc:
+        report.errors.append(f"recheck: {exc}")
+        return
+    report.rechecked += 1
+    old = archive.get(ref.url)
+    if hashlib.sha256(resp.content).hexdigest() == old.sha256:
+        return
+    if _text(resp.content, ref.url) == _text(archive.read(old), ref.url):
+        return
+    archive.revise(ref, resp.content, resp.content_type, date.today().isoformat())
+    report.revised.append(ref.url)
+    log.info("changed since archived: %s %s", ref.kind, ref.url)
+
+
+def _text(content: bytes, url: str) -> str:
+    """The words of a document, whitespace collapsed: what a reader would see change. A page that is neither PDF
+    nor HTML compares as its bytes."""
+    try:
+        if doc_text.is_pdf(content):
+            pages = doc_text.document_text(content, "x.pdf")
+        elif b"<html" in content[:4096].lower() or url.lower().endswith((".htm", ".html")):
+            pages = doc_text.paragraphs(content)
+        else:
+            pages = []
+    except Exception:  # unreadable text: compare the bytes
+        pages = []
+    words = " ".join(" ".join(pages).split())
+    return words or hashlib.sha256(content).hexdigest()
 
 
 def _whole_capture(
@@ -184,6 +233,7 @@ def import_file(
 class ExtractReport:
     documents: int = 0
     facts: int = 0
+    fact_versions: int = 0  # every value each filing gave (fact_versions.csv)
     skipped: list[str] = field(default_factory=list)
     segment_facts: int = 0
     kpi_documents: int = 0
@@ -226,29 +276,39 @@ def extract(ticker: str, root: str | Path | None = None) -> tuple[pd.DataFrame, 
             continue
         docs.append((pub, facts))
         report.documents += 1
-    table = facts_table(docs, concepts, plugin.fiscal_year_end_month, plugin.splits)
-    report.facts = len(table)
+    versions = fact_versions(docs, concepts, plugin.fiscal_year_end_month, plugin.splits)
+    save_versions(plugin.ticker, "facts", versions, root)
+    table = latest_facts(versions)
+    report.facts, report.fact_versions = len(table), len(versions)
     _save(report, "facts", facts_path(plugin.ticker, root), lambda: save_facts(plugin.ticker, table, root))
-    segments = segment_facts_table(docs, concepts, plugin.segment_key, plugin.fiscal_year_end_month)
+    seg_versions = segment_fact_versions(docs, concepts, plugin.segment_key, plugin.fiscal_year_end_month)
+    save_versions(plugin.ticker, "segments", seg_versions, root)
+    segments = latest_segments(seg_versions)
     report.segment_facts = len(segments)
     _save(report, "segments", segments_path(plugin.ticker, root), lambda: save_segments(plugin.ticker, segments, root))
     # One pass over the releases: a document read for its KPIs and its outlook is read (and parsed) once.
     kpi_rows, guidance_rows = [], []
     kinds = set(plugin.kpi_kinds) | set(plugin.guidance_kinds)
-    for pub in archive.publications(kinds) if kinds else []:
+    # Earlier versions of documents a website changed in place give earlier KPI versions; their outlook is not read
+    # again (guidance keeps the statements of each report once, from its current version).
+    for pub in archive.publications(kinds, replaced=True) if kinds else []:
         content = archive.read(pub)
+        if pub.replaced and pub.kind not in plugin.kpi_kinds:
+            continue
         if pub.kind in plugin.kpi_kinds:
             found, skipped = plugin.extract_kpis(pub, content)
             kpi_rows += found
             report.kpi_skipped += skipped
             report.kpi_documents += bool(found)
-        if pub.kind in plugin.guidance_kinds:
+        if pub.kind in plugin.guidance_kinds and not pub.replaced:
             found, skipped = plugin.extract_guidance(pub, content)
             guidance_rows += found
             report.guidance_skipped += skipped
             report.guidance_documents += bool(found)
     if plugin.kpi_kinds:
-        kpis = kpi_table(kpi_rows)
+        found = kpi_versions(kpi_rows)
+        save_versions(plugin.ticker, "kpis", found, root)
+        kpis = latest_kpis(found)
         report.kpis = len(kpis)
         _save(report, "kpis", kpis_path(plugin.ticker, root), lambda: save_kpis(plugin.ticker, kpis, root))
     if plugin.guidance_kinds:

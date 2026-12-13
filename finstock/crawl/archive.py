@@ -1,6 +1,8 @@
 """Raw archive of downloaded publications: ``<data>/<TICKER>/raw/<sha256>.<ext>`` plus ``manifest.json``.
 
 Downloads are incremental: a URL already in the manifest is not fetched again, and identical content is stored once.
+A document a website replaced at the same URL (found by ``finstock crawl --recheck``) keeps its old version in the
+manifest, marked with the date the change was found (``replaced``); ``publications`` lists the current versions.
 """
 
 from __future__ import annotations
@@ -22,9 +24,14 @@ class Archive:
         self.raw_dir = self.root / "raw"
         self.manifest_path = self.root / "manifest.json"
         self._items: dict[str, Publication] = {}
+        self._replaced: list[Publication] = []  # earlier versions of documents changed at the same URL
         if self.manifest_path.exists():
             for item in json.loads(self.manifest_path.read_text()):
-                self._items[item["url"]] = Publication(**item)
+                pub = Publication(**item)
+                if pub.replaced:
+                    self._replaced.append(pub)
+                else:
+                    self._items[pub.url] = pub
 
     def __contains__(self, url: str) -> bool:
         return url in self._items
@@ -32,9 +39,11 @@ class Archive:
     def __len__(self) -> int:
         return len(self._items)
 
-    def publications(self, kinds: set[str] | None = None) -> list[Publication]:
-        items = [p for p in self._items.values() if kinds is None or p.kind in kinds]
-        return sorted(items, key=lambda p: (p.period_end or "", p.published or "", p.url))
+    def publications(self, kinds: set[str] | None = None, replaced: bool = False) -> list[Publication]:
+        """The current version of each document; with ``replaced``, the earlier versions of changed ones too."""
+        items = [*self._items.values(), *(self._replaced if replaced else [])]
+        items = [p for p in items if kinds is None or p.kind in kinds]
+        return sorted(items, key=lambda p: (p.period_end or "", p.published or "", p.url, p.replaced or "~"))
 
     def get(self, url: str) -> Publication:
         return self._items[url]
@@ -94,9 +103,19 @@ class Archive:
         self._items[ref.url] = replace(pub, kind=ref.kind, period_end=ref.period_end)
         return True
 
+    def revise(self, ref: PublicationRef, content: bytes, content_type: str, found: str) -> Publication:
+        """Store ``content`` as the new version of the archived document at ``ref.url``, published ``found`` (the
+        day the change was noticed: the earliest date it is known to have been public); the old version stays,
+        marked replaced on that day."""
+        old = self._items[ref.url]
+        self._replaced.append(replace(old, replaced=found))
+        title = f"{old.title} (revised; found {found})" if old.title else f"revised; found {found}"
+        revised = replace(ref, kind=old.kind, period_end=old.period_end, published=found, title=title)
+        return self.add(revised, content, content_type)
+
     def save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
-        data = [p.to_dict() for p in self.publications()]
+        data = [p.to_dict() for p in self.publications(replaced=True)]
         tmp = self.manifest_path.with_suffix(".part")
         tmp.write_text(json.dumps(data, indent=1))
         tmp.replace(self.manifest_path)

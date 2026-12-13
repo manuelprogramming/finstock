@@ -3,20 +3,23 @@
 Calendar fiscal year. Nearly every restaurant is company-operated; licensed restaurants in the Middle East (from
 2023) are counted apart. The stock split 50-for-1 on 26 June 2024.
 
-Sources: SEC filings only. ir.chipotle.com draws its listings with JavaScript and its robots.txt disallows PDFs for
-every crawler, so neither the IR site nor archived copies of its PDFs are crawled. The quarterly results release
-(8-K item 2.02, exhibit 99.1) carries the statements, the restaurant data and the outlook.
+Sources: the SEC filings, and the Wayback Machine's copies of the investor site's documents (annual reports with the
+shareholder letters, non-GAAP reconciliations; see documents.py). ir.chipotle.com itself is not crawled: it draws its
+listings with JavaScript and its robots.txt disallows PDFs. The quarterly results release (8-K item 2.02, exhibit
+99.1) carries the statements, the restaurant data and the outlook.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from ...models import Publication
+from ...crawl import wayback
+from ...crawl.http import Fetcher
+from ...models import Publication, PublicationRef
 from ...plugin import CompanyPlugin
 from ...registry import register
 from ...rules import CountChange, Coverage, GuidanceCoverage, PartsAddUp
-from . import guidance, kpis
+from . import documents, guidance, kpis
 
 # The deferred tax table has a fourth line, "Valuation allowance", that federal + state + foreign leave out (until
 # FY2022; from FY2023 the foreign line includes it). The filings tag it
@@ -56,6 +59,20 @@ class Chipotle(CompanyPlugin):
     mapping_file = Path(__file__).with_name("mapping.toml")
     splits = (("2024-06-26", 50.0),)  # 50-for-1, first trading day on the split basis
     unit_name = "restaurants"
+    ir_site = documents.SITE  # for the Wayback Machine only (``sources``)
+
+    def sources(self) -> list[str]:
+        return ["edgar", "edgar-8k", "wayback"]  # not "ir": robots.txt disallows the site's PDFs
+
+    def discover(self, fetch: Fetcher, source: str, since: str = "") -> list[PublicationRef]:
+        if source == "ir":
+            raise ValueError("ir.chipotle.com is not crawled (robots.txt disallows its PDFs); use --source wayback")
+        if source == "wayback":
+            return wayback.documents(fetch, self.ir_site, since) + documents.static_files(fetch)
+        return super().discover(fetch, source, since)
+
+    def classify_download(self, ref: PublicationRef, content: bytes) -> PublicationRef:
+        return documents.classify(ref, content)
 
     # The 2016 Q1 release was filed as exhibit 99 (a "supplement"); the others as 99.1. The 10-K: employees.
     kpi_kinds = frozenset({"earnings_release", "supplement", "10-K"})

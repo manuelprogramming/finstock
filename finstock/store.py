@@ -10,7 +10,7 @@ import pandas as pd
 from .parse.guidance import GUIDANCE_COLUMNS
 from .parse.kpis import KPI_COLUMNS
 from .parse.market import PRICE_COLUMNS, RATE_COLUMNS
-from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS
+from .parse.normalize import FACT_COLUMNS, SEGMENT_COLUMNS, SEGMENT_VERSION_COLUMNS, VERSION_COLUMNS
 from .parse.text import DOCUMENT_COLUMNS
 
 DATA_ENV = "FINSTOCK_DATA"
@@ -39,6 +39,37 @@ def load_facts(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     df["start"] = df["start"].astype(object).where(df["start"].notna(), None)
     df["note"] = df["note"].fillna("")
     return df[FACT_COLUMNS]
+
+
+# Every value each document gave (``*_versions.csv``), from which the tables above are the latest view: what an
+# as-of query reads. Written by ``extract`` next to the tables.
+VERSION_FILES = {"facts": "fact_versions.csv", "segments": "segment_versions.csv", "kpis": "kpi_versions.csv"}
+_VERSION_COLUMNS = {"facts": VERSION_COLUMNS, "segments": SEGMENT_VERSION_COLUMNS, "kpis": KPI_COLUMNS}
+
+
+def versions_path(ticker: str, table: str, root: str | Path | None = None) -> Path:
+    return data_dir(root) / ticker.upper() / VERSION_FILES[table]
+
+
+def save_versions(ticker: str, table: str, versions: pd.DataFrame, root: str | Path | None = None) -> Path:
+    path = versions_path(ticker, table, root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    versions.to_csv(path, index=False)
+    return path
+
+
+def load_versions(ticker: str, table: str, root: str | Path | None = None) -> pd.DataFrame:
+    """Every filed version of the ``table``'s values ("facts", "segments" or "kpis")."""
+    path = versions_path(ticker, table, root)
+    if not path.exists():
+        raise FileNotFoundError(f"no version history for {ticker.upper()} in {path.parent}; run `finstock extract`")
+    text = {"segment": "string", "start": "string", "end": "string", "note": "string", "fact_id": "string"}
+    df = pd.read_csv(path, dtype={**text, "filed": "string"})
+    for col in ("segment", "start", "fact_id", "filed"):
+        if col in df:
+            df[col] = df[col].astype(object).where(df[col].notna(), None)
+    df["note"] = df["note"].fillna("")
+    return df[_VERSION_COLUMNS[table]]
 
 
 def kpis_path(ticker: str, root: str | Path | None = None) -> Path:

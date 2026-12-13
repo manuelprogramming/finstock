@@ -32,6 +32,7 @@ class Publication:
     path: str  # relative to the ticker's archive folder
     content_type: str = ""
     fetch_url: str = ""  # where the bytes came from, if not ``url``
+    replaced: str = ""  # ISO date a changed version was found at the same URL; "" for the current version
 
     def to_dict(self) -> dict:
         return asdict(self)

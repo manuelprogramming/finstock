@@ -33,6 +33,11 @@ FILING_INDEX_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{a
 DEFAULT_8K_ITEMS = ("2.02", "7.01")
 
 
+# Amendments (10-K/A, 10-Q/A) carry the original's period: their facts are later versions of the same values, so a
+# full amendment that restates the statements wins, and one that only adds Part III or exhibits changes nothing.
+DEFAULT_FORMS = ("10-K", "10-Q", "10-K/A", "10-Q/A")
+
+
 def parse_submissions(data: dict, cik: int, forms: Iterable[str], since: str = "") -> list[PublicationRef]:
     """Filings of the given forms from one page of the submissions API (pure)."""
     wanted = set(forms)
@@ -96,7 +101,7 @@ def _submission_pages(fetch: Fetcher, cik: int, since: str = "") -> Iterator[dic
         yield json.loads(fetch.get(SUBMISSIONS_PAGE_URL.format(name=page["name"])).content)
 
 
-def filings(fetch: Fetcher, cik: int, forms: Iterable[str] = ("10-K", "10-Q"), since: str = "") -> list[PublicationRef]:
+def filings(fetch: Fetcher, cik: int, forms: Iterable[str] = DEFAULT_FORMS, since: str = "") -> list[PublicationRef]:
     """The filings' main documents, plus the XBRL instance of each filing without inline XBRL.
 
     Finding an instance costs one request for the filing's index page (about 30 for a company filing since 2009).

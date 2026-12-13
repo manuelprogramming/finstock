@@ -89,6 +89,17 @@ def kpi_row(
     }
 
 
+def kpi_versions(rows: Iterable[dict | None]) -> pd.DataFrame:
+    """Every KPI value each report gives, before ``kpi_table`` picks one per period."""
+    return pd.DataFrame([r for r in rows if r is not None], columns=KPI_COLUMNS)
+
+
+def latest_kpis(versions: pd.DataFrame, as_of: str | None = None) -> pd.DataFrame:
+    """``kpi_table`` of the versions, optionally only from reports filed on or before ``as_of`` (ISO date)."""
+    df = versions if as_of is None else versions[versions["filed"] <= as_of]
+    return kpi_table(df.astype(object).where(df.notna(), None).to_dict("records"))
+
+
 def kpi_table(rows: Iterable[dict | None]) -> pd.DataFrame:
     """One row per (kpi, segment, period): the most recently filed value, noting restatements."""
     rows = [r for r in rows if r is not None]

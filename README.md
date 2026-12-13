@@ -12,12 +12,14 @@ Built to move into the emfin uv workspace later (same Python, ruff and pytest co
 ```bash
 uv sync
 export FINSTOCK_USER_AGENT="finstock your.name@example.com"   # SEC requires a contact address
-uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings -> data/MCD/raw + manifest.json (incremental)
+uv run finstock crawl MCD --since 2016-01-01   # 10-K/10-Q filings and amendments -> data/MCD/raw + manifest.json
 uv run finstock crawl MCD --source edgar-8k --since 2016-01-01   # earnings releases, investor updates (8-K exhibits)
 uv run finstock crawl MCD --source wayback     # IR documents (decks, annual reports) via the Wayback Machine
 uv run finstock import MCD ~/Downloads/deck.pdf --url <where it came from>   # a document downloaded by hand
+uv run finstock crawl SBUX --source ir --recheck   # fetch archived IR documents again; keep changed versions
 uv run finstock extract MCD                    # XBRL -> facts.csv + segments.csv, release KPIs -> kpis.csv (--changes)
 uv run finstock validate MCD                   # accounting identities, quarter sums, SEC cross-check
+uv run finstock restatements MCD              # values a later filing changed: first report against today's (--kpis)
 uv run finstock show MCD --metrics             # annual statements + metrics (add --quarterly)
 uv run finstock show MCD --quarterly --kpis    # comparable sales, systemwide sales, restaurants (add --countries)
 uv run finstock show MCD --segments           # revenue, operating income, capex, ... per business segment
@@ -40,6 +42,8 @@ api.get_financials("MCD")  # concept x fiscal year (FY2007..FY2025)
 api.get_financials("MCD", "quarterly")  # concept x quarter (Q4 and cash-flow quarters derived from YTD)
 api.get_metrics("MCD")  # margins, FCF, net debt / EBITDA, restaurant margins, ...
 api.get_facts("MCD")  # every value with source URL, XBRL tag, filing date and notes
+api.get_financials("MCD", as_of="2019-03-01")  # point in time: only what was filed by then (every get_* has as_of)
+api.get_restatements("MCD")  # first report against the latest, per concept and period ("kpis" for the KPIs)
 api.get_kpis("MCD")  # (kpi, segment) x quarter: comparable sales, systemwide sales growth, unit counts, ...
 api.get_kpi_facts("MCD")  # every KPI value with its source document and filing date
 api.get_segments("MCD")  # (concept, segment) x year: revenue, operating income and margin, capex, assets, ...
@@ -93,7 +97,8 @@ index per 8-K (about 120 for MCD since 2016).
 ```
 finstock/
   api.py            public read-only interface (no network)
-  cli.py            finstock crawl | import | market | prices-import | extract | validate | show | search | list
+  cli.py            finstock crawl | import | market | prices-import | extract | validate | restatements | show |
+                    search | list
   pipeline.py       crawl -> archive -> extract -> store (the only module mixing I/O and parsing)
   plugin.py         CompanyPlugin base class + concept mapping loader
   rules.py          KPI relations a plugin declares for `validate` (segments / parts add up, flows explain a count)
@@ -102,12 +107,14 @@ finstock/
                     tables.py (HTML tables with their headings), kpis.py (KPI records, restatements, wide tables),
                     guidance.py (outlook ranges vs results), market.py (prices, rates, valuation),
                     text.py (document text, paragraphs, search), notes.py (10-K schedules and note metrics),
-                    words.py (numbers and dates in words), changes.py (what an extract changed)
+                    words.py (numbers and dates in words), changes.py (what an extract changed),
+                    versions.py (restatements: first report against the latest)
   crawl/            I/O: http.py (polite fetcher), archive.py, edgar.py, irsite.py, wayback.py
   validate/         pure checks, one module each: statements.py (identities, quarters, SEC cross-check, segments),
                     kpis.py (plugin rules, restatements, release results), market.py, guidance.py, notes.py,
                     coverage.py (periods without a core KPI or guidance)
-  analysis.py       metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/
+  analysis.py       metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/,
+                    and every filed version: fact_versions.csv, segment_versions.csv, kpi_versions.csv
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
                     kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees),
                     guidance.py (outlook sentences, investor-update targets), checks.py (KPI rules, systemwide
@@ -116,8 +123,9 @@ finstock/
                     kpis.py (release tables and prose: comparable sales, store data; 10-K text: employees),
                     guidance.py ("Fiscal 20XX Targets / Guidance" sections of the releases, investor-day
                     targets)
-  companies/cmg/    plugin.py (2024 split, SEC sources only, KPI rules, coverage, known differences),
+  companies/cmg/    plugin.py (2024 split, SEC and Wayback sources, KPI rules, coverage, known differences),
                     mapping.toml, kpis.py (restaurant data tables and highlights; 10-K text: employees),
+                    documents.py (archived IR documents named from their first page),
                     guidance.py (release "Outlook" sections, long-term unit growth target)
 ```
 
@@ -143,6 +151,35 @@ Extraction rules worth knowing:
   the latest filing), noted in `facts.csv`. Chipotle's FY2020 10-K tags its 2018 and 2019 tax lines with the wrong
   sign and its own 2020 tax benefit as an expense; the other 10-Ks agree with each other. The same rule fixed one
   McDonald's value: equity at 2018-03-31 is -$4.72B in two 10-Qs and +$4.72B in a third.
+
+### Filed versions and point-in-time data
+
+`extract` keeps every value each document gave, with its filing date: `fact_versions.csv`, `segment_versions.csv`
+and `kpi_versions.csv`. `facts.csv`, `segments.csv` and `kpis.csv` are the latest view of them (the rules above), so
+a restatement replaces the original there but the original stays in the versions. `guidance.csv` already keeps
+every statement with its report.
+
+- **Point in time.** Every `api.get_*` takes `as_of` (an ISO date): the data as known at the end of that day, built
+  only from documents filed by then, as they first reported it. Prices and rates stop at that day too.
+  `get_valuation(..., as_of=...)` is what a backtest needs: no later restatement or later filing leaks into a
+  past decision. Adjusted closes keep today's adjustments, so point-in-time models use `close`.
+- **Restatements.** `finstock restatements MCD` (`--kpis`, `--item revenue`) and `api.get_restatements` set the
+  first reported value of every period against today's, with both filing dates and `change`. Rounding is not
+  counted. A sign error in one filing that a later one sets right is listed separately (`--signs`). `validate`
+  prints the counts. MCD has 32 restated facts, among them 2018-2019 revenue and costs (restated in 2020-2022),
+  and 21 restated KPIs. SBUX has 64 (SG&A 2018-2019, cash-flow lines), CMG 10 (2014 balance sheet, 2016-2018
+  cash flow).
+- **Amendments.** `crawl` fetches 10-K/A and 10-Q/A with the original filings. An amendment carries the
+  original's period, so its facts are later versions of the same values: a full amendment that restates the
+  statements wins, and one that only adds Part III or exhibits changes nothing. As of December 2026 the three
+  companies filed none since XBRL began, except Starbucks' 10-Q/A for Q1 FY2024. That amendment only adds the
+  officers' trading plans (Item 5) and repeats the cover share count.
+- **Documents changed in place.** SEC filings and Wayback captures never change: a filing is corrected by an
+  amendment. A company website can replace a document at the same URL. `crawl --source ir --recheck` fetches
+  every archived website document again, compares the text (markup and whitespace do not count), and archives a
+  changed document as a new version. The new version is dated the day the change was found, the earliest day it
+  is known to have been public, and the old one stays in the manifest marked `replaced`. `extract` reads KPIs from
+  both versions. Guidance is read from the current version only.
 
 XBRL comes in two forms. Since mid-2017 the numbers are tagged inside the 10-K/10-Q document itself (inline
 XBRL). From 2009 to mid-2017 the document is plain HTML and the numbers are in a separate XBRL instance document
@@ -487,7 +524,7 @@ Chipotle runs with the same coverage: statements and checks, release KPIs, guida
 document text, market data and valuation. It reports one segment, so there are no business-segment facts.
 
 ```bash
-uv run finstock crawl CMG --source all   # 10-K/10-Q and 8-K exhibits (SEC only, see below)
+uv run finstock crawl CMG --source all   # 10-K/10-Q, 8-K exhibits, archived IR documents (see below)
 uv run finstock extract CMG && uv run finstock validate CMG
 uv run finstock show CMG --quarterly --kpis   # comparable sales, restaurants, openings, AUV
 uv run finstock show CMG --guidance           # outlook since 2007 against what was reported
@@ -495,10 +532,17 @@ uv run finstock show CMG --guidance           # outlook since 2007 against what 
 
 What is different, and how finstock handles it:
 
-- **Sources.** SEC only (`edgar`, `edgar-8k`): the plugin sets no `ir_site`. ir.chipotle.com's `robots.txt`
-  disallows its PDFs (`Disallow: *.pdf`), and its listings are drawn by JavaScript. Wayback copies of those PDFs
-  would get around the owner's rule, so they are not crawled either. The releases, outlooks and 10-K text are all
-  in the 8-K exhibits and filings, from 2005.
+- **Sources.** The SEC (`edgar`, `edgar-8k`) and the Wayback Machine (`wayback`). The releases, outlooks and 10-K
+  text are all in the 8-K exhibits and filings, from 2005. ir.chipotle.com itself is not crawled: its `robots.txt`
+  disallows its PDFs (`Disallow: *.pdf`), and its listings are drawn by JavaScript. The archived copies of its
+  documents are taken from the Wayback Machine (a decision made in December 2026; `companies/cmg/documents.py`).
+  They are 14 annual reports with the shareholder letter (FY2005-FY2017 except FY2012, FY2024, FY2025) and two
+  non-GAAP reconciliations (Q3 2016, Q1 2025), for `finstock search`. The site's 2016-2018 files are named by a code
+  (`/static-files/<uuid>`), so every archived PDF there is downloaded and named from its first page. Three reports
+  (FY2005, FY2009, FY2013) are pictures without text: their year comes from the PDF's creation date, and search
+  cannot read them. The copies of SEC filings, charters and codes stored there (43) are kept as `other`, so later
+  crawls skip them. The 2017 letter's PDF uses a font the text reader cannot decode, so search finds it only in
+  part.
 - **Statements.** Chipotle's first XBRL 10-K is FY2010 (with 2008-2010), so the income and cash-flow statements run
   FY2008-FY2025 and the balance sheets FY2009-FY2025; quarters 2009Q2-2026Q3. Until 2017 its only revenue,
   food and beverage sales, is tagged `us-gaap:FoodAndBeverageRevenue` with no total (`mapping.toml`); FY2014-2015
@@ -541,7 +585,8 @@ growth of 8% to 10% a year. The unit growth target is read for the five years af
 2023-2025, 7.4% in 2022. The 7,000 restaurants and AUVs "beyond $4 million" (2024-2025) never name a year, so they
 have nothing to be checked against and are not rows.
 
-Current CMG result: 213 documents (90 10-Q, 29 10-K, 94 8-K exhibits), 177 with searchable text. 66 filings with
+Current CMG result: 273 documents (90 10-Q, 30 10-K, 94 8-K exhibits, 14 annual reports, 2 non-GAAP sheets,
+43 other website files), 237 with searchable text. 66 filings with
 XBRL give 3,109 facts. `validate`: 1,363 ok, 76 warnings (12 of them known differences), 0 failed. The other 64 are
 real year-on-year swings of more than 50%: the 2016 food-safety collapse and recovery, the 2019 lease accounting
 change, the 2020 tax benefit. Coverage is clean from 2007: comparable sales, restaurants, openings, average
@@ -561,6 +606,11 @@ restaurant sales and employees in every period, guidance in every year but 2020.
 7. `coverage`, from fiscal 2007 (earlier statements are out of scope): comparable sales and units every quarter,
    guidance every year. Read the documents behind each gap `validate` lists and fix the reader; list a gap only when
    the company published no figure (`known_gaps`, with the reason).
+8. Investor-site documents (decks, annual reports, transcripts). Crawl the site itself (`--source ir`) where it
+   lets crawlers in. Where it does not, crawl the Wayback Machine's copies (`--source wayback`) and leave `ir` out of
+   `sources()`. That covers bot protection that refuses automated clients (McDonald's), a `robots.txt` that disallows
+   the documents (Chipotle) and listings drawn by JavaScript. Files named by a code get their kind and period from
+   their content (`classify_download`, as in `companies/cmg/documents.py`). Record in the plugin which case applies.
 
 Everything company-specific stays in the plugin; the shared modules do not change for a new company:
 

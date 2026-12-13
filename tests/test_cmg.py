@@ -1,15 +1,17 @@
 """Chipotle: readers for its results releases and 10-K text (synthetic documents modelled on Chipotle's layouts),
 the 8-K period rule, relabelling on a recrawl, and the majority sign of a fact that one filing tags wrongly."""
 
+import io
 import math
 
 import pytest
 
 from finstock import pipeline
-from finstock.companies.cmg import guidance, kpis
+from finstock.companies.cmg import documents, guidance, kpis
 from finstock.crawl import edgar
 from finstock.crawl.archive import Archive
 from finstock.crawl.http import Response
+from finstock.crawl.irsite import classify
 from finstock.models import Publication, PublicationRef, RawFact
 from finstock.parse.guidance import parse_range
 from finstock.parse.normalize import facts_table
@@ -224,7 +226,7 @@ def test_long_term_unit_growth_target():
 def test_plugin_registered():
     plugin = get_plugin("CMG")
     assert plugin.unit_name == "restaurants"
-    assert plugin.sources() == ["edgar", "edgar-8k"]  # ir.chipotle.com disallows its PDFs to crawlers
+    assert plugin.sources() == ["edgar", "edgar-8k", "wayback"]  # not the site itself: robots.txt disallows PDFs
     assert plugin.splits == (("2024-06-26", 50.0),)
 
 
@@ -270,3 +272,71 @@ def test_majority_sign_overrides_one_filing():
     assert "opposite sign" in row["note"]
     tie = facts_table(docs[1:], concepts).iloc[0]
     assert tie["value"] == -91.9e6  # a tie keeps the latest filing
+
+
+# --- investor-site documents from the Wayback Machine ---------------------------------------------------------------
+
+
+def _pdf(text: str) -> bytes:
+    """A one-page PDF whose page shows ``text``."""
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode())
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+STATIC = PublicationRef(
+    "https://ir.chipotle.com/static-files/0000-aaaa", documents.UNCLASSIFIED, "wayback", title="0000-aaaa"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "period"),
+    [
+        ("-2017- ANNUAL REPORT & PROXY STATEMENT", "annual_report", "2017-12-31"),
+        ("FOOD WITH INTEGRITY SINCE 1993 ANNUAL REPORT & PROXY STATEMENT 2010", "annual_report", "2010-12-31"),
+        ("Non-GAAP Reconciliations for the Third Quarter of 2016 Restaurant level", "non_gaap", "2016-09-30"),
+        ("SEC Form 4 FORM 4 UNITED STATES SECURITIES AND EXCHANGE COMMISSION", "other", None),
+    ],
+)
+def test_static_files_are_classified_by_their_first_page(text, kind, period):
+    ref = documents.classify(STATIC, _pdf(text))
+    assert (ref.kind, ref.period_end) == (kind, period)
+
+
+def test_named_downloads_are_classified_by_name():
+    def kind(name):
+        return classify(documents.SITE, f"https://ir.chipotle.com/download/{name}", "")
+
+    assert kind("Chipotle+2024+Annual+Report.pdf") == "annual_report"
+    assert kind("Non-GAAP+tables+for+IR+Site+Q125+vFINAL.pdf") == "non_gaap"
+    assert kind("2026_Proxy_Statement.pdf") is None
+    assert kind("2021_Chipotle_Form_10-K-webhost.pdf") is None
+
+
+def test_wayback_crawl_archives_the_classified_reference(tmp_path, monkeypatch):
+    class Fetch:
+        def get(self, url):
+            return Response(url, 200, _pdf("2015 ANNUAL REPORT AND PROXY STATEMENT"), "application/pdf")
+
+    monkeypatch.setattr(type(get_plugin("CMG")), "discover", lambda self, fetch, source, since: [STATIC])
+    pipeline.crawl("CMG", "wayback", root=tmp_path, fetch=Fetch())
+    pub = Archive(tmp_path, "CMG").get(STATIC.url)
+    assert (pub.kind, pub.period_end) == ("annual_report", "2015-12-31")

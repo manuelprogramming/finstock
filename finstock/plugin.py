@@ -57,7 +57,7 @@ class CompanyPlugin:
     sec_cik: int | None = None  # set for SEC filers
     ir_site: IrSite | None = None
     mapping_file: Path | None = None
-    edgar_forms: tuple[str, ...] = ("10-K", "10-Q")
+    edgar_forms: tuple[str, ...] = edgar.DEFAULT_FORMS  # amendments included
     market_symbol: str = ""  # symbol at the price provider (Tiingo); the ticker when empty
     edgar_8k_items: tuple[str, ...] = edgar.DEFAULT_8K_ITEMS  # 8-K items whose exhibits ``edgar-8k`` archives
     extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
@@ -117,6 +117,11 @@ class CompanyPlugin:
                 raise ValueError(f"{self.ticker} has no IR site configuration")
             return wayback.documents(fetch, self.ir_site, since)
         raise ValueError(f"unknown source {source!r}")
+
+    def classify_download(self, ref: PublicationRef, content: bytes) -> PublicationRef:
+        """The reference to archive a downloaded document under: for documents whose kind or period only their
+        content tells (files named by a code); default: ``ref`` unchanged."""
+        return ref
 
     def segment_key(self, member: str) -> str | None:
         """Key of a business segment from its XBRL member ("abc:NorthAmericaMember" -> "northamerica"); ``None``
