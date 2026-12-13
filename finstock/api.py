@@ -11,6 +11,8 @@
 >>> api.get_restatements("MCD")          # values a later filing changed: first report against the latest
 >>> api.get_financials("MCD", as_of="2019-03-01")   # point in time: only what was filed by then
 >>> api.get_benchmark("SPY")             # S&P 500 ETF daily prices, for beta and relative strength
+>>> api.get_quality("MCD")                # ROIC (both lease views), growth split, unit economics
+>>> api.get_guidance_record("MCD")        # how often guidance was met, raised or cut
 >>> api.get_valuation("MCD")              # price, market cap, P/E, EV/EBITDA, yields (needs `finstock market`)
 """
 
@@ -21,6 +23,8 @@ from pathlib import Path
 import pandas as pd
 
 from . import analysis
+from .analysis import leases as lease_tables
+from .analysis import quality as quality_tables
 from .parse import guidance as guidance_tables
 from .parse import kpis as kpi_tables
 from .parse import market, normalize, notes
@@ -56,6 +60,8 @@ __all__ = [
     "get_schedules",
     "get_prices",
     "get_rates",
+    "get_quality",
+    "get_guidance_record",
     "get_benchmark",
     "get_restatements",
     "get_segment_facts",
@@ -188,6 +194,29 @@ def get_metrics(
     out = analysis.metrics(wide, 1 if freq == "annual" else 4)
     extra = plugin.extra_metrics(wide)
     return out if extra is None else pd.concat([out, extra])
+
+
+def get_quality(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
+    """Business quality, metric x fiscal year, from reported figures only: NOPAT, invested capital, ROIC, return on
+    new capital and reinvestment rate in both lease views (lease debt estimated from the payment schedule before
+    ASC 842, flagged); sales growth split into comparable sales, unit growth and a remainder; sales and operating
+    income per unit, capex per opening. See ``analysis.quality``."""
+    annual = get_financials(ticker, "annual", root, as_of)
+    if annual.empty:
+        return pd.DataFrame()
+    kpis = kpi_tables.wide(_kpis(ticker, root, as_of), "annual")
+    leases = lease_tables.lease_debt(get_notes(ticker, "annual", root, as_of), get_schedules(ticker, root, as_of))
+    sales = get_plugin(ticker).system_sales(annual, kpis)
+    quarterly = kpi_tables.wide(_kpis(ticker, root, as_of), "quarterly")
+    comps = quarterly.loc[("comparable_sales", "total")] if ("comparable_sales", "total") in quarterly.index else None
+    metrics = get_metrics(ticker, "annual", root, as_of)
+    return quality_tables.quality(annual, metrics, leases, kpis, sales, comps)
+
+
+def get_guidance_record(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
+    """How the company's guidance turned out, per item and overall: years with a result, share within the latest
+    and the first guidance, average miss against the latest midpoint, and how often guidance was raised or cut."""
+    return quality_tables.track_record(get_guidance_vs_actual(ticker, root, as_of))
 
 
 def get_kpi_facts(ticker: str, root: str | Path | None = None, as_of: str | None = None) -> pd.DataFrame:
@@ -342,6 +371,7 @@ def labels(ticker: str) -> dict[str, str]:
     out = (
         {k: c.label for k, c in plugin.concepts().items()}
         | analysis.METRIC_LABELS
+        | quality_tables.QUALITY_LABELS
         | plugin.extra_labels
         | market.VALUATION_LABELS
         | notes.NOTE_METRIC_LABELS

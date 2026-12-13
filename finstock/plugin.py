@@ -118,6 +118,12 @@ class CompanyPlugin:
             return wayback.documents(fetch, self.ir_site, since)
         raise ValueError(f"unknown source {source!r}")
 
+    def system_sales(self, annual, kpis_annual):  # pandas objects, kept import-free here
+        """Sales of all units (currency units by fiscal year) for the growth split and unit economics in
+        ``analysis.quality``, where revenue is not that (a franchisor's rent and royalties); default ``None``:
+        revenue."""
+        return None
+
     def classify_download(self, ref: PublicationRef, content: bytes) -> PublicationRef:
         """The reference to archive a downloaded document under: for documents whose kind or period only their
         content tells (files named by a code); default: ``ref`` unchanged."""

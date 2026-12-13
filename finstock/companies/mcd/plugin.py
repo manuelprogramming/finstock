@@ -127,6 +127,14 @@ class McDonalds(CompanyPlugin):
         "franchised_revenue_share_pct": "Franchised share of revenue",
     }
 
+    def system_sales(self, annual: pd.DataFrame, kpis_annual: pd.DataFrame) -> pd.Series | None:
+        """Systemwide sales (franchised + company-operated restaurants, from the supplement), FY2009 on: revenue is
+        mostly franchisees' rent and royalties."""
+        keys = [("franchised_sales", "total"), ("company_operated_sales", "total")]
+        if not all(key in kpis_annual.index for key in keys):
+            return None
+        return kpis_annual.loc[keys[0]] + kpis_annual.loc[keys[1]]
+
     def extra_metrics(self, wide: pd.DataFrame) -> pd.DataFrame | None:
         """Restaurant-level margins, the figures McDonald's itself reports as 'restaurant margins'."""
         need = {"company_operated_sales", "company_operated_expenses", "franchised_revenues", "franchised_occupancy"}

@@ -7,6 +7,8 @@ full provenance (document, XBRL tag, filing date), checked, and turned into stat
 Built to move into the emfin uv workspace later (same Python, ruff and pytest conventions; public API in
 `finstock/api.py`).
 
+The plan for the analysis step (phases 0-7 and their status) is in [ROADMAP.md](ROADMAP.md).
+
 ## Quick start
 
 ```bash
@@ -26,6 +28,7 @@ uv run finstock show MCD --segments           # revenue, operating income, capex
 uv run finstock show MCD --quarterly --results # release tables: revenues, margins, currency effects by segment
 uv run finstock show MCD --guidance            # outlook (capex, tax rate, margin, ...) against reported results
 uv run finstock show MCD --notes               # 10-K notes: debt, leases, share-based pay, taxes, employees, schedules
+uv run finstock show MCD --quality             # ROIC in both lease views, growth split, unit economics, guidance record
 uv run finstock search MCD "loyalty" --kind transcript   # text of every archived document (filings, decks, letters)
 export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
 uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
@@ -114,7 +117,9 @@ finstock/
   validate/         pure checks, one module each: statements.py (identities, quarters, SEC cross-check, segments),
                     kpis.py (plugin rules, restatements, release results), market.py, guidance.py, notes.py,
                     coverage.py (periods without a core KPI or guidance)
-  analysis.py       metrics; store.py facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/,
+  analysis/         metrics.py (margins, FCF, net debt), leases.py (lease debt, estimated before ASC 842),
+                    quality.py (returns on capital, growth split, unit economics, guidance track record)
+  store.py          facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/,
                     and every filed version: fact_versions.csv, segment_versions.csv, kpi_versions.csv
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
                     kpis.py (quarterly supplement tables; 10-K text: openings, debt maturities, employees),
@@ -448,6 +453,40 @@ Stooq file, 2001 to today agree year by year (99.2-100% of days within 0.5%; Sto
 dividends). 2000 does not: Tiingo has a $0.46875 dividend on 13 September 2000 that McDonald's did not pay (its 2000
 dividend was the $0.215 annual one in November), so Tiingo's adjusted closes before that day are 1.7% low. Traded
 closes, and so the valuation, are unaffected; only total returns measured from before that date are.
+
+## Business quality
+
+`show --quality` and `api.get_quality` (metric x fiscal year) use the reported figures only: no prices, no
+assumptions. `as_of` gives the table as it could have been built on that day.
+
+- **Returns in both lease views.** Rent in cash flow: NOPAT is operating income after tax at the effective rate
+  (bounded to 0-50%), over invested capital (equity + net debt, averaged over the year). Lease-adjusted: operating
+  income plus the interest part of rent, over invested capital plus lease debt. Also shown: return on new capital
+  (3-year change in NOPAT over 3-year change in capital, only when capital grew 5% or more) and the reinvestment
+  rate (change in capital over NOPAT).
+- **Lease debt before ASC 842** (`analysis/leases.py`) is the present value of the 10-K lease payment schedule at the
+  first reported discount rate, flagged in the table. Where both exist it is within about 1% of the reported
+  liability for Chipotle and Starbucks. For McDonald's it is lower ($9.4B for FY2018 against $13.4B reported for
+  FY2019), because the ASC 842 liability counts renewal options the old schedule left out. Read McDonald's
+  lease-adjusted returns across 2018/2019 with that step in mind.
+- **Growth split.** Sales growth = (1 + comparable sales) x (1 + growth in average units) x (1 + remainder) - 1. The
+  remainder holds currency, refranchising and new units selling below the average, and a large one also points at
+  a reading error. Sales are revenue, except for McDonald's: its revenue is mostly rent and royalties, so the plugin
+  gives systemwide sales (`CompanyPlugin.system_sales`). Its remainder is currency in strong-dollar years (-8.6% in
+  FY2015). Starbucks gives no full-year comparable sales from FY2025, so the four quarters' average stands in
+  (marked; it is -2.25% for FY2024 against the reported -2%). Its FY2026 remainder (-5.8%) is China:
+  Boyu Capital took 60% of the China retail business in Q3 FY2026, which left the consolidated revenue (FY2026 10-K).
+- **Unit economics.** Sales and operating income per average unit, capex per unit opened, and the company's own
+  average unit sales where it reports them: Chipotle's computed sales per restaurant are within 0.5-3.5% of its
+  reported average.
+- **Guidance track record** (`api.get_guidance_record`): per item, the years with a result, the share within the
+  latest and the first guidance, the median miss against the latest midpoint, and how often guidance was raised,
+  cut or left alone. Overall, Chipotle's results fell within the latest guidance 69% of the time, McDonald's 60%
+  and Starbucks' 32%.
+
+Starbucks' invested capital is small, so its ROIC without leases is extreme. Equity has been negative since its
+buybacks, and Nestle's $7B up-front royalty payment (deferred revenue) funds assets. The lease-adjusted ROIC
+(12-33% since FY2015) is the comparable figure.
 
 ## Starbucks (SBUX)
 

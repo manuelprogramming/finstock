@@ -26,6 +26,8 @@ def _fmt_row(key: str, values: pd.Series, per_share: bool) -> list[str]:
             out.append(f"{v:.1%}")
         elif key in analysis.COUNTS:
             out.append(f"{v:,.0f}")
+        elif key in analysis.THOUSANDS:
+            out.append(f"{v / 1e3:,.0f}k")
         elif per_share or key in analysis.RATIOS:
             out.append(f"{v:.2f}")
         else:
@@ -220,6 +222,22 @@ def cmd_restatements(args: argparse.Namespace) -> int:
     return 0
 
 
+def print_track_record(record: pd.DataFrame, labels: dict[str, str]) -> None:
+    """One line per guidance item: years with a result, share within the latest / first guidance, median miss."""
+    if record.empty:
+        return
+    print("\n[Guidance track record]")
+    head = ("years", "in latest", "in first", "raised", "cut", "same")
+    columns = " ".join(f"{h:>{w}s}" for h, w in zip(head, (5, 9, 8, 6, 4, 4), strict=True))
+    print(f"{'':40s} {columns}  median miss")
+    for r in record.itertuples():
+        miss = "" if pd.isna(r.miss_vs_mid) else f"{r.miss_vs_mid:+.3g}"
+        print(
+            f"{labels.get(r.item, r.item)[:40]:40s} {r.years:5d} {r.within_latest:9.0%} {r.within_first:8.0%}"
+            f" {r.raised:6d} {r.cut:4d} {r.unchanged:4d}  {miss}"
+        )
+
+
 NOTE_TITLES = {"debt": "Debt", "leases": "Leases", "sbc": "Share-based compensation", "tax": "Income taxes"}
 
 
@@ -283,6 +301,10 @@ def cmd_show(args: argparse.Namespace) -> int:
             print("no valuation: run `finstock market` first (needs TIINGO_API_KEY)")
         else:
             print_table(valuation, labels, args.last, None)
+    if args.quality:
+        print("\n[Business quality] (money in millions, per-unit figures in thousands)")
+        print_table(api.get_quality(args.ticker, args.data), labels, args.last, None)
+        print_track_record(api.get_guidance_record(args.ticker, args.data), labels | api.guidance_labels(args.ticker))
     if args.segments:
         print()
         print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
@@ -479,6 +501,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--countries", action="store_true", help="with --kpis: restaurant counts by country too")
     p.add_argument("--segments", action="store_true", help="revenue, operating income, ... per business segment")
     p.add_argument("--valuation", action="store_true", help="price, market cap, P/E, EV/EBITDA, yields")
+    p.add_argument(
+        "--quality", action="store_true", help="ROIC (both lease views), growth split, unit economics, guidance record"
+    )
     p.add_argument("--guidance", action="store_true", help="outlook statements against reported results")
     p.add_argument(
         "--notes", action="store_true", help="10-K notes: debt, leases, share-based pay, taxes, schedules by year"
