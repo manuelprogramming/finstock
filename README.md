@@ -116,6 +116,9 @@ finstock/
                     kpis.py (release tables and prose: comparable sales, store data; 10-K text: employees),
                     guidance.py ("Fiscal 20XX Targets / Guidance" sections of the releases, investor-day
                     targets)
+  companies/cmg/    plugin.py (2024 split, SEC sources only, KPI rules, coverage, known differences),
+                    mapping.toml, kpis.py (restaurant data tables and highlights; 10-K text: employees),
+                    guidance.py (release "Outlook" sections, long-term unit growth target)
 ```
 
 Extraction rules worth knowing:
@@ -136,6 +139,10 @@ Extraction rules worth knowing:
   without a scale (716.4 instead of 716,400,000); SEC's own dataset carries the same error.
 - If a company reports only the parts of a line item, a mapping can declare `components` that add up to it
   (McDonald's SG&A 2020-2023, company-operated expenses before 2024).
+- Where filings give a tag and period the same amount with both signs, the sign most filings give wins (a tie keeps
+  the latest filing), noted in `facts.csv`. Chipotle's FY2020 10-K tags its 2018 and 2019 tax lines with the wrong
+  sign and its own 2020 tax benefit as an expense; the other 10-Ks agree with each other. The same rule fixed one
+  McDonald's value: equity at 2018-03-31 is -$4.72B in two 10-Qs and +$4.72B in a third.
 
 XBRL comes in two forms. Since mid-2017 the numbers are tagged inside the 10-K/10-Q document itself (inline
 XBRL). From 2009 to mid-2017 the document is plain HTML and the numbers are in a separate XBRL instance document
@@ -474,6 +481,72 @@ Current SBUX result: 500 documents (145 10-K/10-Q, 135 8-K exhibits, 90 from the
 segment facts. `validate`: 2,448 ok, 127 warnings (4 of them known coverage gaps), 0 failed. Most warnings are real year-on-year swings of more
 than 50% (the FY2013 Kraft arbitration charge, the pandemic, the FY2018 Nestlé up-front payment).
 
+## Chipotle (CMG)
+
+Chipotle runs with the same coverage: statements and checks, release KPIs, guidance and long-term targets, notes,
+document text, market data and valuation. It reports one segment, so there are no business-segment facts.
+
+```bash
+uv run finstock crawl CMG --source all   # 10-K/10-Q and 8-K exhibits (SEC only, see below)
+uv run finstock extract CMG && uv run finstock validate CMG
+uv run finstock show CMG --quarterly --kpis   # comparable sales, restaurants, openings, AUV
+uv run finstock show CMG --guidance           # outlook since 2007 against what was reported
+```
+
+What is different, and how finstock handles it:
+
+- **Sources.** SEC only (`edgar`, `edgar-8k`): the plugin sets no `ir_site`. ir.chipotle.com's `robots.txt`
+  disallows its PDFs (`Disallow: *.pdf`), and its listings are drawn by JavaScript. Wayback copies of those PDFs
+  would get around the owner's rule, so they are not crawled either. The releases, outlooks and 10-K text are all
+  in the 8-K exhibits and filings, from 2005.
+- **Statements.** Chipotle's first XBRL 10-K is FY2010 (with 2008-2010), so the income and cash-flow statements run
+  FY2008-FY2025 and the balance sheets FY2009-FY2025; quarters 2009Q2-2026Q3. Until 2017 its only revenue,
+  food and beverage sales, is tagged `us-gaap:FoodAndBeverageRevenue` with no total (`mapping.toml`); FY2014-2015
+  tag the cash-flow totals as continuing operations (now in `concepts.toml` for every company).
+- **Stock split.** 50-for-1 on 26 June 2024 (`splits`).
+- **8-K periods.** Chipotle sometimes gives the quarter end itself as the event date of a results 8-K (2015-2018).
+  The period rule now takes the last quarter end on or before the event date. A recrawl corrects the kind and period
+  of documents already archived without downloading them again (`crawl` prints how many).
+- **Known differences.** The deferred tax table has a "Valuation allowance" line that federal + state + foreign
+  leave out (7 years). SEC's company facts keep the FY2020 10-K's sign error for FY2018 income tax. The 2006 releases
+  (before the coverage period) differ by two closures from the change in the restaurant count.
+
+Release KPIs (`kpis.csv`), 779 values from 84 releases (2005Q2-2026Q3) and the 10-Ks:
+
+- **Restaurant data table** at the end of every release, five quarters: restaurants opened, closures and relocations
+  (one outflow), restaurants at the period end, average restaurant sales (trailing 12 months), comparable restaurant
+  sales. Its row labels and date headers changed over the years ("Dec. 312007", month and day over the year); a dash
+  is zero, and a table without a closures row (2013) had none. The fourth-quarter release gives the year's openings
+  and closures as the sum of its quarters.
+- **Partner-operated (licensed) restaurants** abroad, from 2024 Q2: from their own table (2024 Q4, from 2026) or the
+  text ("one international licensed restaurant"). `units` and `units_opened` are company-owned plus partner-operated
+  (all company-owned before 2024 Q2). The checks: company-owned plus partner-operated equals all restaurants and all
+  openings, openings less closures equal the change in the company-owned count, and the four quarters add up to the
+  year. All pass from 2007.
+- **From the text**: the year's comparable sales (FY2005-FY2025), comparable transactions and average check (from
+  2018), read in the year's or the quarter's part of the highlights by their headings.
+- **Employees** from Item 1 of the 10-K, FY2006-FY2025.
+
+Guidance comes from the "Outlook" section of each release: comparable restaurant sales, new restaurant openings
+(company-owned only in 2024 Q3-2025, by region for 2027) and the tax rate, 248 statements for FY2007-FY2027. An
+outlook stated against an earlier range ("at or above the high end of the previously announced range of 190-205",
+"at the lower end of ... 130 to 150") reads as an open or one-point range; quarter outlooks are left out. The tax
+rate target is the "underlying" rate before discrete items (from 2019), so the reported rate falls below it in most
+years since. In 2020 the releases withdrew the outlook (COVID-19, `known_gaps`). Openings were within the latest
+range in every year but 2018 (137 against "the lower end" of 130-150).
+
+Chipotle has held no investor day filed with the SEC; its long-term targets are in the results releases. The
+fourth-quarter 2021 release raised the North American goal from 6,000 to "at least 7,000" restaurants and set unit
+growth of 8% to 10% a year. The unit growth target is read for the five years after (`guidance.targets`): met in
+2023-2025, 7.4% in 2022. The 7,000 restaurants and AUVs "beyond $4 million" (2024-2025) never name a year, so they
+have nothing to be checked against and are not rows.
+
+Current CMG result: 213 documents (90 10-Q, 29 10-K, 94 8-K exhibits), 177 with searchable text. 66 filings with
+XBRL give 3,109 facts. `validate`: 1,363 ok, 76 warnings (12 of them known differences), 0 failed. The other 64 are
+real year-on-year swings of more than 50%: the 2016 food-safety collapse and recovery, the 2019 lease accounting
+change, the 2020 tax benefit. Coverage is clean from 2007: comparable sales, restaurants, openings, average
+restaurant sales and employees in every period, guidance in every year but 2020.
+
 ## Adding a company
 
 1. `finstock/companies/<ticker>/plugin.py`: subclass `CompanyPlugin` and decorate it with `@register`. Set the
@@ -483,7 +556,8 @@ than 50% (the FY2013 Kraft arbitration charge, the pandemic, the FY2018 Nestlé 
 4. Run `crawl`, `extract` and `validate`, then fix the mapping until validation is clean.
 5. Release KPIs and guidance: `extract_kpis` / `extract_guidance` return rows from `parse.kpis.kpi_row` and
    `parse.guidance.guidance_row`. Readers of numbers and dates in words are in `parse/words.py`.
-6. A reader for the investor-day targets (multi-year and store count goals), as for McDonald's and Starbucks.
+6. A reader for the investor-day targets (multi-year and store count goals), as for McDonald's and Starbucks; for a
+   company without an investor day, the long-term targets in its releases (Chipotle).
 7. `coverage`, from fiscal 2007 (earlier statements are out of scope): comparable sales and units every quarter,
    guidance every year. Read the documents behind each gap `validate` lists and fix the reader; list a gap only when
    the company published no figure (`known_gaps`, with the reason).

@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from ..models import Publication
+from .words import NUMBER_WORDS
 
 GUIDANCE_COLUMNS = ["item", "fy", "low", "high", "unit", "qualifier", "text", "report_end", "form", "filed", "url"]
 GUIDANCE_LABELS = {  # items every company may guide on; plugins add their own (CompanyPlugin.guidance_labels)
@@ -78,6 +79,39 @@ def sentences(paras: Iterable[str]) -> list[str]:
     return out
 
 
+def normalize(text: str) -> str:
+    """Spelled-out and verbal figures in the form ``parse_range`` reads ("three percent" -> "3%", "mid single digits"
+    -> "mid 0% range", "double digits" -> "at least 10%"), and the statement without the earlier target it revises
+    ("approximately $800 million, an increase from the previous target of ...")."""
+    t = text.replace("‑", "-")
+    for word, n in sorted(NUMBER_WORDS.items(), key=lambda x: -len(x[0])):
+        t = re.sub(rf"\b{word}\b(?=[\s-]+(?:percent|%|to\b))", str(n), t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*percent\b", "%", t, flags=re.IGNORECASE)
+    t = re.sub(r"\babout flat\b", "be flat", t, flags=re.IGNORECASE)
+    t = re.sub(r"\blower end\b", "low end", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bupper end\b", "high end", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bend of (?:our|the|its) current\b", "end of our", t, flags=re.IGNORECASE)
+    # "approximately $800 million, an increase from the previous target of $750 million - $775 million"
+    t = re.split(r",?\s*(?:an? (?:increase|decrease|reduction) )?(?:up |down )?from (?:the |our |its )?"
+                 r"(?:previous|prior|original|earlier)", t, maxsplit=1, flags=re.IGNORECASE)[0]  # fmt: skip
+    t = re.sub(r"(\d)\s*%?\s*to\s*(\d+(?:\.\d+)?)\s*%", r"\1% to \2%", t)
+    scale = r"(low|mid|high)(?:[\s-]*to[\s-]*(low|mid|high))?[\s-]*"
+    t = re.sub(
+        rf"\b{scale}single[\s-]*digits?\b",
+        lambda m: f"{m.group(1)}{'-to-' + m.group(2) if m.group(2) else ''} 0% range",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(
+        rf"\b{scale}teens\b",
+        lambda m: f"{m.group(1)}{'-to-' + m.group(2) if m.group(2) else ''} 10% range",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"\b(?:in the )?double[\s-]*digits?\b|\b10% or greater\b", "at least 10%", t, flags=re.IGNORECASE)
+    return t
+
+
 def _f(text: str) -> float:
     return float(text.replace(",", ""))
 
@@ -108,7 +142,8 @@ def parse_range(text: str, unit: str) -> tuple[float, float, str] | None:
     m = re.search(r"\b(low|mid|high)(?:\s*-?\s*to\s*-?\s*(low|mid|high))?\s*-?\s*(\d+)\s*%\s*range", t)
     if m:
         base = int(m.group(3))
-        lo, hi = _WORDS[m.group(1)][0], _WORDS[m.group(2) or m.group(1)][1]
+        words = (m.group(1), m.group(2) or m.group(1))  # "mid to low single digits" reads as low to mid
+        lo, hi = min(_WORDS[w][0] for w in words), max(_WORDS[w][1] for w in words)
         return (base + lo) / 100, (base + hi) / 100, f"{m.group(1)}{'-to-' + m.group(2) if m.group(2) else ''}"
     m = re.search(r"\bthe (\d+)\s*% range", t)
     if m and int(m.group(1)) % 10 == 0:

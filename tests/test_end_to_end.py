@@ -9,7 +9,7 @@ from finstock.registry import get_plugin
 
 def test_registry():
     assert isinstance(get_plugin("mcd"), McDonalds)
-    assert api.list_companies()[0]["ticker"] == "MCD"
+    assert {c["ticker"] for c in api.list_companies()} == {"CMG", "MCD", "SBUX"}
     with pytest.raises(KeyError, match="no crawler"):
         get_plugin("XXXX")
 

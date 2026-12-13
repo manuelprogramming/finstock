@@ -204,8 +204,9 @@ def classify_exhibit(report: CurrentReport, exhibit: Exhibit) -> str | None:
 
 
 def _previous_quarter_end(day: str) -> str:
-    """The last calendar quarter end before ``day``: the period an earnings release filed on ``day`` reports on."""
-    d = date.fromisoformat(day)
+    """The last calendar quarter end on or before ``day``: the period an earnings release of ``day`` reports on.
+    Some filers give the quarter end itself as the event date (Chipotle: 2015-06-30 for the Q2 2015 release)."""
+    d = date.fromisoformat(day) + timedelta(days=1)
     first_of_quarter = date(d.year, 3 * ((d.month - 1) // 3) + 1, 1)
     return (first_of_quarter - timedelta(days=1)).isoformat()
 

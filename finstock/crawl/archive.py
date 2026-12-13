@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -83,6 +84,15 @@ class Archive:
         self._items[ref.url] = pub
         self.save()
         return pub
+
+    def relabel(self, ref: PublicationRef) -> bool:
+        """Take the kind and period of ``ref`` for a document already archived from the same source, when discovery
+        now reads them differently (a corrected rule); the file stays. True if anything changed."""
+        pub = self._items[ref.url]
+        if pub.source != ref.source or (pub.kind, pub.period_end) == (ref.kind, ref.period_end):
+            return False
+        self._items[ref.url] = replace(pub, kind=ref.kind, period_end=ref.period_end)
+        return True
 
     def save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)

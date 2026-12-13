@@ -20,9 +20,8 @@ import re
 import pandas as pd
 
 from ...models import Publication
-from ...parse.guidance import guidance_row, parse_range, row
+from ...parse.guidance import guidance_row, normalize, parse_range, row
 from ...parse.text import document_text, is_pdf, paragraphs
-from ...parse.words import NUMBER_WORDS
 
 HEADING = re.compile(
     r"^(?:Updated |Introducing |Maintaining |Full[- ]Year )?(?:Fiscal|FY) ?(?:Year )?(20\d\d) "
@@ -76,36 +75,6 @@ SEGMENTS = (
     (r"\bChina\b", "china"),
     (r"\bInternational\b", "international"),
 )
-
-
-def normalize(text: str) -> str:
-    """Spelled-out and verbal figures in the form ``parse_range`` reads."""
-    t = text.replace("‑", "-")
-    for word, n in sorted(NUMBER_WORDS.items(), key=lambda x: -len(x[0])):
-        t = re.sub(rf"\b{word}\b(?=[\s-]+(?:percent|%|to\b))", str(n), t, flags=re.IGNORECASE)
-    t = re.sub(r"\s*percent\b", "%", t, flags=re.IGNORECASE)
-    t = re.sub(r"\blower end\b", "low end", t, flags=re.IGNORECASE)
-    t = re.sub(r"\bupper end\b", "high end", t, flags=re.IGNORECASE)
-    t = re.sub(r"\bend of (?:our|the|its) current\b", "end of our", t, flags=re.IGNORECASE)
-    # "approximately $800 million, an increase from the previous target of $750 million - $775 million"
-    t = re.split(r",?\s*(?:an? (?:increase|decrease|reduction) )?(?:up |down )?from (?:the |our |its )?"
-                 r"(?:previous|prior|original|earlier)", t, maxsplit=1, flags=re.IGNORECASE)[0]  # fmt: skip
-    t = re.sub(r"(\d)\s*%?\s*to\s*(\d+(?:\.\d+)?)\s*%", r"\1% to \2%", t)
-    scale = r"(low|mid|high)(?:[\s-]*to[\s-]*(low|mid|high))?[\s-]*"
-    t = re.sub(
-        rf"\b{scale}single[\s-]*digits?\b",
-        lambda m: f"{m.group(1)}{'-to-' + m.group(2) if m.group(2) else ''} 0% range",
-        t,
-        flags=re.IGNORECASE,
-    )
-    t = re.sub(
-        rf"\b{scale}teens\b",
-        lambda m: f"{m.group(1)}{'-to-' + m.group(2) if m.group(2) else ''} 10% range",
-        t,
-        flags=re.IGNORECASE,
-    )
-    t = re.sub(r"\b(?:in the )?double[\s-]*digits?\b|\b10% or greater\b", "at least 10%", t, flags=re.IGNORECASE)
-    return t
 
 
 def _per_share(text: str) -> tuple[float, float, str] | None:

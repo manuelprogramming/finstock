@@ -57,6 +57,8 @@ def cmd_crawl(args: argparse.Namespace) -> int:
     for source in sources:
         rep = pipeline.crawl(args.ticker, source, args.since, args.data, limit=args.limit)
         print(f"[{source}] found {rep.found}, downloaded {len(rep.downloaded)}, already archived {rep.skipped}")
+        if rep.relabelled:
+            print(f"[{source}] corrected the kind or period of {len(rep.relabelled)} archived documents")
         for err in rep.errors:
             print(f"[{source}] error: {err}", file=sys.stderr)
             rc = 1

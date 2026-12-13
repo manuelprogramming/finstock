@@ -174,8 +174,32 @@ def facts_table(
     df = pd.DataFrame(rows)
     df["_start"] = df["start"].fillna("")
     df = df.sort_values(["concept", "_start", "end", "_priority", "filed"], ascending=[True, True, True, True, False])
+    df = _majority_sign(df)
     df = df.drop_duplicates(["concept", "_start", "end"], keep="first")
     return df[FACT_COLUMNS].reset_index(drop=True)
+
+
+def _majority_sign(df: pd.DataFrame) -> pd.DataFrame:
+    """Where filings give a tag and period the same amount with both signs, keep the sign most of them give: a
+    sign error in one filing (Chipotle's FY2020 10-K tags its 2018 and 2019 tax lines with ``sign="-"`` and its own
+    2020 tax benefit as an expense; the other 10-Ks agree). A tie keeps the latest filing. A restatement does not
+    change only the sign."""
+    key = ["concept", "_start", "end", "tag"]
+    grouped = df.groupby(key, sort=False)["value"]
+    one_amount = grouped.transform(lambda v: v.abs().nunique() == 1)
+    positive = df["value"] > 0
+    pos = positive.groupby([df[k] for k in key], sort=False).transform("sum")
+    count = grouped.transform("size")
+    neg = count - pos
+    wrong = one_amount & (pos > 0) & (neg > 0) & (pos != neg) & (positive != (pos > neg))
+    if not wrong.any():
+        return df
+    hit = pd.MultiIndex.from_frame(df.loc[wrong, key])
+    df = df[~wrong].copy()
+    mark = pd.MultiIndex.from_frame(df[key]).isin(hit)
+    note = "another filing gives the opposite sign (kept the sign most filings give)"
+    df.loc[mark, "note"] = [f"{n}; {note}" if n else note for n in df.loc[mark, "note"]]
+    return df
 
 
 def is_total(f: RawFact) -> bool:

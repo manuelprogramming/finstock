@@ -68,6 +68,7 @@ class CrawlReport:
     found: int = 0
     downloaded: list[str] = field(default_factory=list)
     skipped: int = 0
+    relabelled: list[str] = field(default_factory=list)  # archived documents whose kind or period was corrected
     errors: list[str] = field(default_factory=list)
 
 
@@ -94,6 +95,8 @@ def crawl(
     for ref in refs:
         # A cut-off Wayback copy is fetched again (another capture may be whole); imported files are never replaced.
         if ref.url in archive and (archive.get(ref.url).source != "wayback" or archive.complete(ref.url)):
+            if archive.relabel(ref):
+                report.relabelled.append(ref.url)
             report.skipped += 1
             continue
         if limit is not None and len(report.downloaded) >= limit:
@@ -114,6 +117,8 @@ def crawl(
         archive.add(ref, content, content_type)
         report.downloaded.append(ref.url)
         log.info("downloaded %s %s", ref.kind, ref.url)
+    if report.relabelled:
+        archive.save()
     return report
 
 

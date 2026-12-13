@@ -1,0 +1,7 @@
+# Chipotle-specific tags (cmg:*) and preferences over the default mapping.
+# Checked against the XBRL 10-K filings for fiscal 2010-2025 (the first with XBRL covers 2008-2010).
+
+[concepts.revenue]
+# Until 2017 Chipotle's only revenue was food and beverage sales, tagged us-gaap:FoodAndBeverageRevenue without a
+# total; from 2018 (delivery service revenue) us-gaap:Revenues is the total and food and beverage one of its lines.
+tags = ["us-gaap:Revenues", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:FoodAndBeverageRevenue"]

@@ -166,7 +166,7 @@ tags = ["us-gaap:DepreciationDepletionAndAmortization", "us-gaap:DepreciationAnd
 [concepts.operating_cash_flow]
 label = "Cash from operations"
 statement = "cashflow"
-tags = ["us-gaap:NetCashProvidedByUsedInOperatingActivities"]
+tags = ["us-gaap:NetCashProvidedByUsedInOperatingActivities", "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"]
 
 [concepts.capex]
 label = "Capital expenditures"
@@ -176,7 +176,7 @@ tags = ["us-gaap:PaymentsToAcquirePropertyPlantAndEquipment", "us-gaap:PaymentsT
 [concepts.investing_cash_flow]
 label = "Cash from investing"
 statement = "cashflow"
-tags = ["us-gaap:NetCashProvidedByUsedInInvestingActivities"]
+tags = ["us-gaap:NetCashProvidedByUsedInInvestingActivities", "us-gaap:NetCashProvidedByUsedInInvestingActivitiesContinuingOperations"]
 
 [concepts.dividends_paid]
 label = "Dividends paid"
@@ -191,7 +191,7 @@ tags = ["us-gaap:PaymentsForRepurchaseOfCommonStock"]
 [concepts.financing_cash_flow]
 label = "Cash from financing"
 statement = "cashflow"
-tags = ["us-gaap:NetCashProvidedByUsedInFinancingActivities"]
+tags = ["us-gaap:NetCashProvidedByUsedInFinancingActivities", "us-gaap:NetCashProvidedByUsedInFinancingActivitiesContinuingOperations"]
 
 # --- Notes (10-K; shown with `show --notes`, not in the statements) ------------------------------------------------
 # Debt
