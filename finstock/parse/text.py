@@ -38,6 +38,15 @@ _HEADER_DATES = [  # (pattern, order of the groups) - only formats that date the
     (re.compile(r"^Corrected Transcript .{0,120}?LLC (\d{2})-([A-Z][a-z]{2})-(20\d\d)\b"), "dby"),  # FactSet
     (re.compile(r"^(\d{2}) - (\d{2}) - (20\d\d) "), "mdy"),  # event transcript header
     (re.compile(r"^.{0,200}?Date: ([A-Z][a-z]+) (\d{1,2}), (20\d\d)\b"), "bdy"),  # conference-call cover page
+    (re.compile(r"^.{0,200}?Date: (?:[A-Z][a-z]+, )?(\d{1,2})(?:st|nd|rd|th)? ([A-Z][a-z]+) (20\d\d)\b"), "dby"),
+    # an event transcript's title line: "... Starbucks Coffee Company Investor Day January 29, 2026 CORRECTED"
+    (
+        re.compile(
+            r"^.{0,200}?\b(?:Investor Day|Earnings Call|Conference Call|Annual Meeting)\s+([A-Z][a-z]+) (\d{1,2}), "
+            r"(20\d\d)\b"
+        ),
+        "bdy",
+    ),
 ]
 HEADER_DATE_WINDOW_DAYS = 550  # a header date further than this from the document's period is not trusted
 

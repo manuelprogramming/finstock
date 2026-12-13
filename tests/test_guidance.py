@@ -229,3 +229,26 @@ def test_openings_less_closings_check():
     )
     (check,) = validate.kpi_checks(kpis, [r for r in mcd_checks.KPI_RULES if isinstance(r, CountChange)])
     assert check.status == "ok"
+
+
+def test_parse_range_call_wording():
+    def read(text):
+        return g.parse_range(g.normalize(text), "pure")
+
+    assert read("Global and US comps of low-single digit decline to flat") == (-0.03, 0.0, "decline to flat")
+    assert read("China comp of single-digit decline") == (-0.09, -0.01, "single-digit decline")
+    assert read("a mid-single-digit decline")[:2] == (-0.06, -0.04)
+    low, high, qualifier = read("global comp growth to 5% or better")
+    assert (low, qualifier) == (0.05, "at least") and math.isnan(high)
+    assert read("in the range of 10% to 12% albeit at the low-end of the range") == (0.1, 0.1, "low end")
+    assert read("at the low end of our previous guidance range of 8% to 10%") == (0.08, 0.08, "low end")
+
+
+def test_same_statement_twice_in_a_day():
+    from finstock.models import Publication
+
+    release = Publication("https://x/r.htm", "earnings_release", "edgar-8k", "2024-03-31", "2024-04-30", "", "0", "x")
+    copy = Publication("https://x/c.pdf", "earnings_release", "ir", "2024-03-31", "2024-04-30", "", "0", "x")
+    rows = [g.guidance_row(p, "capex", 2024, (3e9, 3e9, "approximately"), "usd", "capex") for p in (release, copy)]
+    rows.append(g.guidance_row(copy, "capex", 2025, (3e9, 3e9, "approximately"), "usd", "capex"))
+    assert len(g.guidance_table(rows)) == 2

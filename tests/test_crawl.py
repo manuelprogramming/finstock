@@ -195,6 +195,18 @@ def test_parse_current_reports_filters_items_and_since():
     assert [r.accession for r in edgar.parse_current_reports(EIGHT_K_SUBMISSIONS, ("2.02",), since="2023-11-01")] == []
 
 
+def test_current_report_corrections():
+    # A results filing tagged 8.01 only, whose release is exhibit 99.
+    corrections = {"0000063908-23-000090": (("2.02", "9.01"), "EX-99")}
+    reports = edgar.parse_current_reports(EIGHT_K_SUBMISSIONS, ("2.02",), corrections=corrections)
+    assert [r.accession for r in reports] == ["0000063908-23-000100", "0000063908-23-000090"]
+    corrected = reports[1]
+    assert corrected.release_exhibit == "EX-99"
+    release = edgar.Exhibit("https://www.sec.gov/x.htm", "EX-99", "EX-99", "x.htm")
+    assert edgar.classify_exhibit(corrected, release) == "earnings_release"
+    assert edgar.classify_exhibit(reports[0], release) == "supplement"
+
+
 def test_parse_filing_index_skips_data_files():
     base = "https://www.sec.gov/Archives/edgar/data/63908/000006390823000100/0000063908-23-000100-index.htm"
     exhibits = edgar.parse_filing_index(INDEX_PAGE, base)

@@ -75,11 +75,13 @@ class Starbucks(CompanyPlugin):
             return kpis.release(pub, content, self.fiscal_year_end_month)
         return [], []
 
-    guidance_kinds = frozenset({"earnings_release", "investor_update"})
+    guidance_kinds = frozenset({"earnings_release", "investor_update", "transcript"})
 
     def extract_guidance(self, pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
         if pub.kind == "investor_update":
             return guidance.targets(pub, content)
+        if pub.kind == "transcript":
+            return guidance.calls(pub, content)
         return guidance.extract(pub, content, self.splits)
 
     def segment_key(self, member: str) -> str | None:
@@ -107,7 +109,6 @@ class Starbucks(CompanyPlugin):
             "2008Q3",
         ): "the release gives only a 'slight deterioration' from Q2 in U.S. comparable sales",
         ("comparable_sales", "2008Q4"): _NO_TOTAL + " for the quarter (-8% and flat)",
-        ("guidance", "FY2022"): "the Q4 FY2021 release defers the fiscal 2022 targets to the earnings call",
     }
     known_differences = {
         # The dividend usually declared in the fourth quarter was declared in Q1 FY2021 during the pandemic: FY2020

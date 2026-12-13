@@ -89,10 +89,17 @@ def test_events():
     docs = documents()
     docs.loc[2, "published"] = "2020-03-10"
     ev = behaviour.events(docs, guidance())
-    assert ev["type"].tolist() == ["results", "target", "results", "guidance"]
-    assert ev.loc[3, "detail"] == "capex FY2020 cut" and ev.loc[3, "date"] == "2020-08-05"  # unchanged in May
-    assert ev.loc[1, "detail"] == "units" and not ev.loc[1, "with_results"]  # undated "nodate" left out
-    assert behaviour.events(documents(), guidance())["type"].tolist() == ["results", "results", "guidance"]
+    assert ev["type"].tolist() == ["outlook", "results", "target", "results", "guidance"]
+    by_type = ev.set_index("type")
+    assert by_type.loc["outlook", "detail"] == "FY2020: capex" and by_type.loc["outlook", "with_results"]
+    assert by_type.loc["guidance", "detail"] == "capex FY2020 cut"  # unchanged in May: no event
+    assert by_type.loc["guidance", "date"] == "2020-08-05"
+    assert by_type.loc["target", "detail"] == "units" and not by_type.loc["target", "with_results"]  # undated left out
+    assert behaviour.events(documents(), guidance())["type"].tolist() == ["outlook", "results", "results", "guidance"]
+    # The release and the call of one day: one event.
+    same_day = pd.concat([guidance(), guidance().iloc[[2]].assign(url="call", form="transcript")])
+    ev = behaviour.events(documents(), same_day)
+    assert (ev["type"] == "guidance").sum() == 1
     ev = behaviour.events(documents(), guidance().assign(filed=["2020-02-05", "2020-05-06", "2020-05-06", None, None]))
     assert ev.loc[ev["type"] == "guidance", "with_results"].tolist() == [True]
 
@@ -145,3 +152,7 @@ def test_header_date():
     assert header_date(["NEWS RELEASE Old news 1/5/2015 text"], "2023-09-30") == ""  # far from the period
     assert header_date(["Revenue rose 9/13/2022 NEWS RELEASE"]) == ""  # not a header
     assert header_date(["NEWS RELEASE Bad 13/45/2022 text"]) == "" and header_date([]) == ""
+    assert header_date(["InComm Conferencing Page 1 Starbucks Investor Day January 29, 2026 CORRECTED"]) == "2026-01-29"
+    assert header_date(["Page | 1 03.25.2026 Conference Title: Annual Meeting Date: Wednesday, 25th March 2026"]) == (
+        "2026-03-25"
+    )

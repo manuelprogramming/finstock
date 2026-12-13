@@ -78,6 +78,14 @@ Built as `show --market` and `api.get_price_history`, `get_market_summary`, `get
 `get_event_reactions`. Website documents without a listed date are dated from their own header, which dates
 Starbucks' 2022 Investor Day (13 Sep) and 2023 Reinvention Update (2 Nov).
 
+Gaps closed after the first build: Starbucks guidance given only on the calls (fiscal 2022, the 2024 cuts) is read
+from the transcripts; the 2026 Investor Day is dated and its FY2028 targets read; Chipotle's two 2016 results
+releases that were mis-tagged at the SEC are in; a new year's first outlook is its own event type.
+
+Left for later phases: the valuation bands pair a quarter-end price with earnings published weeks later (phase 2
+builds the point-in-time inputs); results events start in October 2004 (8-K item 2.02); McDonald's monthly sales
+releases (to about 2012) could become their own event type; returns are in dollars only.
+
 ## Phase 2: what the price implies
 
 `finstock/valuation/` holds the discounting, the terminal value and a solver (bisection, no SciPy). It starts with

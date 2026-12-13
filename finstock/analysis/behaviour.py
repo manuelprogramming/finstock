@@ -153,10 +153,10 @@ def bands(multiple: pd.Series) -> pd.DataFrame:
 
 
 def events(documents: pd.DataFrame, guidance: pd.DataFrame) -> pd.DataFrame:
-    """Dated events: ``results`` (each results release, one per day), ``guidance`` (a statement that changes the
-    range for an item and year: raised or cut; first statements are not changes) and ``target`` (guidance from an
-    investor update, presentation or annual report; a website document is dated by its publication date).
-    ``with_results`` marks guidance and targets given on a results day, whose price reaction is mixed with it."""
+    """Dated events: ``results`` (each results release, one per day), ``outlook`` (the first guidance for a fiscal
+    year), ``guidance`` (a later statement that moves the midpoint for an item and year: raised or cut) and
+    ``target`` (guidance from an investor update, presentation or annual report; a website document is dated by its
+    publication date). ``with_results`` marks events on a results day, whose price reaction is mixed with it."""
     rows = []
     releases = documents[documents["kind"].isin(RESULTS_KINDS) & (documents["published"].fillna("") != "")]
     for date, group in releases.groupby("published"):
@@ -171,12 +171,19 @@ def events(documents: pd.DataFrame, guidance: pd.DataFrame) -> pd.DataFrame:
         for (date, url), group in g[target].groupby(["filed", "url"]):
             items = ", ".join(sorted(set(group["item"])))
             rows.append({"date": date, "type": "target", "detail": items, "url": url})
-        changed = g[~target & g["prev"].notna() & ((g["mid"] - g["prev"]).abs() > 1e-9 * g["prev"].abs().clip(1))]
-        for (date, url), group in changed.groupby(["filed", "url"]):
+        # A year's first statement of an item (the outlook for a new year), and later ones that move its midpoint.
+        # The release and the call of one day state the same: one event per day.
+        first = ~target & g["prev"].isna() & ~g.duplicated(["item", "fy"])
+        for date, group in g[first].groupby("filed"):
+            years = ", ".join(f"FY{y}: " + ", ".join(sorted(set(x["item"]))) for y, x in group.groupby("fy"))
+            rows.append({"date": date, "type": "outlook", "detail": years, "url": group["url"].iloc[0]})
+        moved = (g["mid"] - g["prev"]).abs() > 1e-9 * g["prev"].abs().clip(1)
+        changed = g[~target & g["prev"].notna() & moved].drop_duplicates(["filed", "item", "fy"])
+        for date, group in changed.groupby("filed"):
             moves = [
                 f"{r.item} FY{r.fy} {'raised' if r.mid > r.prev else 'cut'}" for r in group.itertuples(index=False)
             ]
-            rows.append({"date": date, "type": "guidance", "detail": "; ".join(moves), "url": url})
+            rows.append({"date": date, "type": "guidance", "detail": "; ".join(moves), "url": group["url"].iloc[0]})
     out = pd.DataFrame(rows, columns=EVENT_COLUMNS)
     results_days = set(out.loc[out["type"] == "results", "date"])
     out["with_results"] = out["type"].ne("results") & out["date"].isin(results_days)

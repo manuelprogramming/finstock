@@ -458,10 +458,11 @@ closes, and so the valuation, are unaffected; only total returns measured from b
 
 A website document listed without a date is dated by `extract` from its own header, when it has one of the known
 formats: an IR news release ("NEWS RELEASE <headline> 9/13/2022"), a FactSet transcript ("... CallStreet, LLC
-13-Sep-2022"), an event transcript ("11 - 02 - 2023 ...") or a call cover page ("Date: March 16, 2022"). Only the
-start of the first page counts, and a date more than about 18 months from the document's period is ignored. These
-documents carry the note "date read from the document" in `documents.csv`, and guidance read from them takes the
-same date, so it also appears in `as_of` views. For Starbucks this dates 62 documents, mostly transcripts.
+13-Sep-2022"), an event transcript ("11 - 02 - 2023 ..."), an event transcript's title line ("Investor Day January
+29, 2026") or a call cover page ("Date: March 16, 2022"). Only the start of the first page counts, and a date more
+than about 18 months from the document's period is ignored. These documents carry the note "date read from the
+document" in `documents.csv`, and guidance read from them takes the same date, so it also appears in `as_of` views.
+For Starbucks this dates 66 documents, mostly transcripts.
 
 ## Business quality
 
@@ -512,11 +513,12 @@ closes, so they include dividends; the benchmark is SPY. Every function takes `a
   Only earlier quarters count, so there is no hindsight; loss quarters have no P/E and are left out. The band uses
   quarter-end prices: McDonald's P/E of 18 at Q3 2026 (below every earlier quarter) came at $231, and the stock has
   since recovered to $284.
-- `get_events` and `get_event_reactions`: results releases, guidance raised or cut, and long-term targets, each
+- `get_events` and `get_event_reactions`: results releases, a new year's first outlook, guidance raised or cut
+  (one event a day, though the release and the call both state it), and long-term targets, each
   with the return over SPY from the close before the event day to the close of the day after, then over the next
   20 trading days. Most guidance changes come out with the results, so their reaction is the same move
-  (`with_results`). Starbucks' 2022 Investor Day (13 September) and 2023 Reinvention Update (2 November, with
-  the Q4 results) are dated from the documents themselves (below).
+  (`with_results`). Starbucks' 2022 Investor Day (13 September), 2023 Reinvention Update (2 November, with
+  the Q4 results) and 2026 Investor Day (29 January) are dated from the documents themselves (below).
 
 The typical reaction to results (the median move over SPY, either way) is about 2% for McDonald's, 3% for Starbucks
 and 6% for Chipotle.
@@ -558,8 +560,9 @@ What is different from McDonald's, and how finstock handles it:
   count or net openings, and every fiscal year without guidance. Its first run found FY2010 Q1-Q3 (the figures sit in
   the highlight list and name no market), now read. Four gaps remain, all in the documents (`known_gaps`): FY2008 Q2
   and Q3 (the releases give only a "mid-single-digit decline" and a "slight deterioration" in U.S. comparable
-  sales), FY2008 Q4 (U.S. -8% and International flat, no total), and fiscal 2022 guidance (the Q4 FY2021 release
-  defers it to the call). For McDonald's the same check found 2007-2008 missing; it is now clean from 2007.
+  sales) and FY2008 Q4 (U.S. -8% and International flat, no total). Fiscal 2022 guidance, which the Q4 FY2021
+  release defers to the call, now comes from the call. For McDonald's the same check found 2007-2008 missing; it is
+  now clean from 2007.
 
 Release KPIs (`kpis.csv`):
 
@@ -593,6 +596,19 @@ EPS growth, targets for a single market's store growth and the slide decks (labe
 left out. The 2022 roadmap gave the fiscal 2025 targets; Starbucks withdrew its guidance for that year in October
 2024. Of the targets with a result so far, FY2023 was met (comparable sales 8%, revenue growth 11.6%, store growth
 6.5% against roughly 7%), FY2024 and FY2025 were missed.
+
+From fiscal 2016 Starbucks often states or revises its guidance on the earnings call only: the fiscal 2022
+outlook, and in fiscal 2024 the January and April cuts ("we are revising our full year fiscal year 2024 guidance to:
+Global revenue growth of low-single digits from our previous range of 7% to 10%; Global and US comps of low-single
+digit decline to flat, ..."). `guidance.calls` reads the prepared remarks of each call transcript (not the Q&A): a
+statement counts if its sentence names the fiscal year, or follows one about that year's guidance, and uses a
+forward verb ("expect", "guidance", "revising"). Left out: the earlier figure a revision mentions, quarters, the
+long-term growth model, results already reported, a single market's figure unless the market is named as the
+item ("China comp"), non-GAAP figures (unless GAAP is given alongside), figures "excluding" an effect, and
+sentences about past years only. Years named up to three ahead are targets ("operating margins between 13.5% and
+15% ... by fiscal 2028" at the 2026 Investor Day); an investor-day transcript's statements are marked as targets.
+This adds 62 statements from 2016-2026, including a new item, `eps_growth` (diluted EPS growth). "Decline to flat"
+and "single-digit decline" ranges are read with their sign.
 
 Current SBUX result: 500 documents (145 10-K/10-Q, 135 8-K exhibits, 90 from the IR site, 130 Wayback copies),
 460 with searchable text. The "Spotlight Series: Partner Promise" transcript (fall 2024), once a copy cut off at
@@ -630,6 +646,9 @@ What is different, and how finstock handles it:
   food and beverage sales, is tagged `us-gaap:FoodAndBeverageRevenue` with no total (`mapping.toml`); FY2014-2015
   tag the cash-flow totals as continuing operations (now in `concepts.toml` for every company).
 - **Stock split.** 50-for-1 on 26 June 2024 (`splits`).
+- **8-K corrections** (`edgar_8k_corrections`). The Q1 2016 results release is exhibit 99, not 99.1, and the Q2 2016
+  results 8-K (21 July 2016) is tagged item 9.01 only, so a search for results filings missed it. Both are now
+  read as results, which completes 2016 for the event reactions and the KPIs.
 - **8-K periods.** Chipotle sometimes gives the quarter end itself as the event date of a results 8-K (2015-2018).
   The period rule now takes the last quarter end on or before the event date. A recrawl corrects the kind and period
   of documents already archived without downloading them again (`crawl` prints how many).

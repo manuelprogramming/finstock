@@ -273,3 +273,61 @@ def test_cover_count_dated_after_the_period_belongs_to_the_filing():
     rows = facts_table([(q2, [cover])], concepts, fye_month=9)
     row = rows[rows["concept"] == "shares_outstanding"].iloc[0]
     assert (row["fy"], row["fq"], row["end"]) == (2026, 2, "2026-04-22")  # Q2's filing, dated as reported
+
+
+def call(text: str, published: str = "2024-04-30", period_end: str = "2024-03-31") -> tuple[Publication, bytes]:
+    p = Publication("https://x/call.txt", "transcript", "ir", period_end, published, "call", "0", "x")
+    return p, text.encode()
+
+
+def test_guidance_from_the_call():
+    header = (
+        "Starbucks Corp. (SBUX) Q2 2024 Earnings Call Corrected Transcript 30-Apr-2024 1-877-FACTSET "
+        "www.callstreet.com 14 Copyright © 2001-2024 FactSet CallStreet, LLC "
+    )
+    text = (
+        "Our comps declined 4% in the quarter. "
+        "Turning to our guidance for fiscal year 2024. We are revising our full year fiscal year 2024 guidance to: "
+        "Global revenue growth of low- single digits from our previous range of 7% to 10%; Global and US comps of "
+        "low-single digit decline to flat, both from the previous range of 4% to 6% growth; China comp of "
+        "single-digit decline from the previous expectation of low-single-digit growth in Q2 through Q4; Global "
+        f"net new store growth of {header}approximately 6% from our previous expectation of approximately 7%. "
+        "We continue to expect our US store count to grow by approximately 4%. "
+        "Finally, we expect EPS and non-GAAP EPS growth of flat to low-single digits from the previous range of "
+        "15% to 20%. We continue to expect our full year effective tax rates in the mid-20% range. "
+        "Our revenue growth was 1% this quarter, with foreign exchange a 1% headwind. "
+        "We expect our non-GAAP effective tax rate to be 24%. In fiscal 2027, we expect net revenue growth of "
+        "5% or more. We expect operating margins between 13.5% and 15% by fiscal 2027. In fiscal 2028, we expect "
+        "net revenue growth of 9%. "
+        "QUESTION AND ANSWER SECTION We expect comps of 10% for fiscal 2024."
+    )
+    rows, _ = guidance.calls(*call(text))
+    got = {(r["item"], r["fy"]): (r["low"], r["high"]) for r in rows}
+    assert got[("revenue_growth", 2024)] == (0.0, 0.03)
+    assert got[("comparable_sales", 2024)] == got[("comparable_sales_us", 2024)] == (-0.03, 0.0)
+    assert got[("comparable_sales_china", 2024)] == (-0.09, -0.01)
+    assert got[("net_unit_growth", 2024)] == (0.06, 0.06)  # past the page header
+    assert got[("eps_growth", 2024)] == (0.0, 0.03)
+    assert got[("tax_rate", 2024)] == (0.24, 0.26)  # the first statement; the non-GAAP one is left out
+    assert got[("revenue_growth", 2027)][0] == 0.05
+    assert got[("operating_margin", 2027)] == (0.135, 0.15)
+    assert ("revenue_growth", 2028) not in got  # more than three years ahead
+    assert len(rows) == len(got) == 9  # nothing from the past quarter, the store count or the Q&A
+    assert {r["filed"] for r in rows} == {"2024-04-30"} and {r["form"] for r in rows} == {"transcript"}
+
+
+def test_guidance_from_an_investor_day_transcript():
+    text = (
+        "InComm Conferencing Page 1 of 60 Starbucks Coffee Company Investor Day January 29, 2026 CORRECTED "
+        "TRANSCRIPT. For fiscal 2026, we expect 3% or better global comp sales growth. In fiscal 2026, we expect "
+        "approximately 600 to 650 net new coffeehouses. In fiscal 2028, we expect to add more than 2,000 net new "
+        "coffeehouses. We still expect EMEA's operating margin to be flat in fiscal 2026."
+    )
+    rows, _ = guidance.calls(*call(text, published="", period_end="2026-03-31"))
+    got = {(r["item"], r["fy"]): (r["low"], r["high"], r["qualifier"]) for r in rows}
+    assert got[("comparable_sales", 2026)][:1] == (0.03,) and got[("comparable_sales", 2026)][2] == "at least"
+    assert got[("units_net_opened", 2026)] == (600, 650, "range")
+    assert got[("units_net_opened", 2028)][0] == 2000
+    assert ("operating_margin", 2026) not in got
+    assert {r["filed"] for r in rows} == {"2026-01-29"} and {r["form"] for r in rows} == {"investor_update"}
+    assert guidance.calls(*call("We expect comps of 5% for fiscal 2026.", published=""))[0] == []  # no date

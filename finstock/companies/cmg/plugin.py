@@ -71,10 +71,17 @@ class Chipotle(CompanyPlugin):
             return wayback.documents(fetch, self.ir_site, since) + documents.static_files(fetch)
         return super().discover(fetch, source, since)
 
+    edgar_8k_corrections = {
+        # Q1 2016 results (26 April 2016): the release is exhibit 99, not 99.1.
+        "0001058090-16-000067": (("2.02", "9.01"), "EX-99"),
+        # Q2 2016 results (21 July 2016): filed with item 9.01 only, so a search for results (2.02) misses it.
+        "0001058090-16-000078": (("2.02", "9.01"), "EX-99.1"),
+    }
+
     def classify_download(self, ref: PublicationRef, content: bytes) -> PublicationRef:
         return documents.classify(ref, content)
 
-    # The 2016 Q1 release was filed as exhibit 99 (a "supplement"); the others as 99.1. The 10-K: employees.
+    # Supplements: the exhibit 99.2 tables some releases come with. The 10-K: employees.
     kpi_kinds = frozenset({"earnings_release", "supplement", "10-K"})
     kpi_labels = kpis.KPI_LABELS
     kpi_rules = (

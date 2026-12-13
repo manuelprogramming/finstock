@@ -20,7 +20,7 @@ import re
 import pandas as pd
 
 from ...models import Publication
-from ...parse.guidance import guidance_row, normalize, parse_range, row
+from ...parse.guidance import _point, guidance_row, normalize, parse_range, row
 from ...parse.text import document_text, is_pdf, paragraphs
 
 HEADING = re.compile(
@@ -257,3 +257,165 @@ def targets(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
             for fy in years if rng else []:
                 rows.append(guidance_row(pub, item, fy, rng, unit, sentence[:300]))
     return rows, []
+
+
+# --- Guidance given on the earnings call -------------------------------------------------------------------------
+# From fiscal 2022 Starbucks often states or revises its full-year guidance on the call only (the Q4 FY2021 release
+# defers it to the call; in fiscal 2024 the January and April revisions are in the CFO's remarks, not the release):
+# "we now expect our full year global revenue growth in the range of 7% to 10%, revised from our previous range of
+# ...; full year global and US comp growth in the range of 4% to 6%"; "we are revising our full year fiscal year 2024
+# guidance to: Global revenue growth of low- single digits from our previous range of 7% to 10%; Global and US comps
+# of low-single digit decline to flat ...". Only the prepared remarks are read (answers in the Q&A restate and
+# paraphrase), and a sentence counts only if it names the fiscal year or follows one that does ("guidance for fiscal
+# year 2024" ... "we now expect ..."). The previous figure a revision mentions is dropped (``normalize``).
+
+CALL_ITEMS: tuple[tuple[str, str, str, str], ...] = (
+    ("comparable_sales", "pure", r"\bcomps?\b|comparable (?:store )?sales", r"non-gaap|\bQ[1-4]\b"),
+    ("revenue_growth", "pure", r"revenue (?:growth|to grow)",
+     r"segment|channel|\b(?:china|international)\b"),
+    ("eps_growth", "pure", r"\b(?:gaap )?eps(?: and non-gaap eps)? growth|earnings per share growth",
+     r"^(?!.*\beps and non-gaap eps\b).*non-gaap|representing|reflecting"),
+    ("net_unit_growth", "pure", r"(?:net new )?store growth|store portfolio .{0,20}grow", r""),
+    ("tax_rate", "pure", r"\btax rates?\b", r"^(?!.*\bgaap and non-gaap\b).*non-gaap"),
+    ("capex", "usd", r"\bcapex\b|capital expenditures", r"\brate of\b|net revenue basis"),
+    ("operating_margin", "pure",
+     r"(?:consolidated |gaap )?operating margins? (?:of|between|in the range|to be|guidance of)",
+     r"non-gaap|segment|international|north america|\bu\.?s\.?\b|china|channel|emea|americas|\bcap\b|expansion|"
+     r"basis points"),
+    ("units_net_opened", "count", r"net new (?:coffeehouses|stores)",
+     r"\bu\.?s\.?\b|china|international|north america"),
+)  # fmt: skip
+_NET_NEW = re.compile(
+    r"(more than|approximately|about|over)?\s*(?:([\d,]{3,})\s*(?:to|-|–)\s*)?([\d,]{3,})\s+"
+    r"net new (?:coffeehouses|stores)",
+    re.IGNORECASE,
+)
+_EVENT = re.compile(r"Investor Day|Reinvention Update|Biennial Investor", re.IGNORECASE)
+TARGET_YEARS = 3  # a year named up to this far ahead is a target ("operating margins between 13.5% and 15% ... by
+# fiscal 2028"); a statement carried over from an earlier sentence is for this year or the next only
+_PREPARED_END = re.compile(
+    r"QUESTION AND ANSWER SECTION|Operator: (?:Thank you\.? )?(?:We will now|At this time|Our first question|"
+    r"\[Operator Instructions\])",
+)
+_YEAR = re.compile(r"\b(?:fiscal (?:year )?|FY ?)(20\d\d|\d\d)\b", re.IGNORECASE)
+_GUIDANCE = re.compile(r"\b(?:guidance|outlook|expect\w*|anticipat\w*|revising|revised|now see)\b", re.IGNORECASE)
+_NOT_YEAR = re.compile(
+    r"\bQ[1-4]\b|quarter|\bhalf\b|long[- ]term|annually|beyond|through (?:fiscal|FY)|by the end of|over the next|"
+    r"\b(?:years|exit rate|month)\b|growth model|algorithm",
+    re.IGNORECASE,
+)
+_SEGMENT_ONLY = re.compile(r"\b(?:U\.?S\.?|United States|North America|China|International)\b")
+CALL_SEGMENTS = ((r"\bU\.?S\.?\b|\bUnited States\b", "us"), *SEGMENTS[1:])
+# A FactSet page header, which falls in the middle of a sentence: "Starbucks Corp. (SBUX) Q4 2022 Earnings Call
+# Corrected Transcript 03-Nov-2022 1-877-FACTSET www.callstreet.com 14 Copyright © 2001-2022 FactSet CallStreet, LLC"
+_PAGE_HEADER = re.compile(
+    r"Starbucks Corp\.? \(SBUX\)[^©]{0,120}?1-877-FACTSET www\.callstreet\.com \d+ Copyright © [\d-]+ FactSet "
+    r"CallStreet, LLC ?"
+)
+_ACHIEVED = re.compile(r"\b(?:did|in line with|delivered|achieved|was|were)\b", re.IGNORECASE)
+_FX = re.compile(r"foreign (?:exchange|currency)|\bcurrency\b|\bFX\b", re.IGNORECASE)
+_PAST = re.compile(r"\b(?:fueling|fueled|delivered|grew|included|achieved|came in|reported|was|were)\b", re.I)
+_PART_END = re.compile(
+    r"[,;]| that | which | led by | while | despite | excluding | including | with (?!the)", re.IGNORECASE
+)
+_OTHER_YEAR = re.compile(r"\b(?:in|by|for|through) (?:fiscal (?:year )?)?(20\d\d)\b", re.IGNORECASE)
+
+
+def _fiscal_year(day: str, fy_end_month: int = 9) -> int:
+    """The fiscal year in progress on ``day`` (Starbucks' ends in late September or early October)."""
+    ts = pd.Timestamp(day)
+    return ts.year + (ts.month > fy_end_month)
+
+
+def _call_figure(text: str, item: str, pattern: str, unit: str, exclude: str = "") -> tuple[list[str], tuple] | None:
+    """The items and figure a clause gives for ``item``: the first mention followed by a figure, up to the next
+    comma ("North America comps of approximately 4%, consolidated operating margin of 13.5% to 14%"), or for comps
+    a figure just before the word ("3% or better global comp sales growth"). The market is judged on the clause up
+    to that figure."""
+    for m in re.finditer(pattern, text, re.IGNORECASE):
+        part = _PART_END.split(text[m.start() :], maxsplit=1)[0]
+        if unit == "count":  # "add more than 2,000 net new coffeehouses": the figure comes first
+            n = _NET_NEW.search(text)
+            if n is None or _SEGMENT_ONLY.search(text[: n.end()]):
+                return None
+            high = float(n.group(3).replace(",", ""))
+            if n.group(2):  # "approximately 600 to 650 net new coffeehouses"
+                return [item], (float(n.group(2).replace(",", "")), high, "range")
+            return [item], ((high, high, "point") if not n.group(1) else _point(high, n.group(1).lower()))
+        rng = parse_range(part, unit)
+        scope = text[: m.start() + len(part)]
+        if exclude and re.search(exclude, text[max(0, m.start() - 30) : m.start() + len(part)], re.IGNORECASE):
+            continue  # "Channel Development revenue growth", "non-GAAP tax rate"
+        if re.match(r"\s*,?\s*excluding\b", text[m.start() + len(part) :], re.IGNORECASE):
+            continue  # "revenue growth in the high single digits excluding approximately 4 points of ...": not reported
+        near = text[max(0, m.start() - 60) : m.start() + len(part)]
+        if _NOT_YEAR.search(near) or _PAST.search(near):
+            continue  # a quarter's or a long-term figure, or a result already reported
+        if rng is None and item == "comparable_sales":
+            before = _PART_END.split(text[max(0, m.start() - 40) : m.start()])[-1]
+            rng = parse_range(before, unit) if re.search(r"\d\s*%", before) else None
+        if rng is None:
+            continue
+        if item == "revenue_growth" and _FX.search(scope):
+            return None  # "a negative net impact from foreign exchange, with revenue growth of about 1%"
+        if item != "comparable_sales":
+            if _SEGMENT_ONLY.search(scope) and not _GLOBAL.search(scope):
+                return None  # a market's figure, not the company's
+            return [item], rng
+        seg = next((key for pat, key in CALL_SEGMENTS if re.search(pat, scope)), None)
+        if re.search(r"\bglobal and (?:the )?U\.?S\.?\b", scope, re.IGNORECASE):
+            return ["comparable_sales", "comparable_sales_us"], rng
+        if seg and not _GLOBAL.search(scope):
+            return [f"comparable_sales_{seg}"], rng
+        # No market named and not "global": a segment's comp in context, or a quarter's.
+        return (["comparable_sales"], rng) if _GLOBAL.search(scope) else None
+    return None
+
+
+def calls(pub: Publication, content: bytes) -> tuple[list[dict], list[str]]:
+    """Full-year guidance from the prepared remarks of an earnings call (or event) transcript."""
+    from ...parse.text import header_date
+
+    pages = document_text(content, pub.url)
+    day = pub.published or header_date(pages, pub.period_end or "")
+    if not day:
+        return [], []
+    text = re.sub(r"\s+", " ", _fiscal_text(" ".join(pages)))
+    text = _PAGE_HEADER.sub(" ", _PREPARED_END.split(text, maxsplit=1)[0])
+    current, carried, rows = _fiscal_year(day), None, []
+    event = bool(_EVENT.search(text[:400]))
+    for sentence in re.split(r"(?<=[a-z0-9%)])\.\s+(?=[A-Z])", text):
+        years = [int(y) % 100 + 2000 for y in _YEAR.findall(sentence)]
+        named = [y for y in years if current <= y <= current + TARGET_YEARS]
+        if years and not named and _ACHIEVED.search(sentence):
+            continue  # a past year's result: "we did all this ..., in line with our guidance of 7% in fiscal 2023"
+        if named and named[0] <= current + 1 and re.search(r"guidance|outlook|full[- ]year|expect", sentence, re.I):
+            carried = named[0]
+        fy = named[0] if named else carried  # "500 net new stores in fiscal 2020 ..., deferred to fiscal 2021"
+        if fy is None or not _GUIDANCE.search(sentence):
+            continue
+        for clause in re.split(r";\s+|:\s+|\.\s+", sentence):
+            text_part = normalize(re.split(r",?\s*(?:revised|both revised|both) from\b", clause, maxsplit=1)[0])
+            if len(text_part) > 400:
+                continue
+            if any(int(y) > fy for y in _OTHER_YEAR.findall(text_part)):
+                continue  # "we expect comp to normalize to a range of 4% to 6% in 2025"
+            if any(int(y) > fy for y in re.findall(r"(?<![-\d])(20\d\d)\b", text_part)):
+                continue  # "our 2028 operating margin guidance" while the sentence's year is this one
+            for item, unit, pattern, exclude in CALL_ITEMS:
+                found = _call_figure(text_part, item, pattern, unit, exclude)
+                if found is None:
+                    continue
+                items, rng = found
+                for it in items:
+                    row = guidance_row(pub, it, fy, rng, unit, clause.strip()[:300]) | {"filed": day}
+                    if event:  # an investor day's transcript: its targets, like the day's release
+                        row["form"] = "investor_update"
+                    rows.append(row)
+    # The same target said twice in one call: keep the first statement.
+    seen, out = set(), []
+    for r in rows:
+        if (r["item"], r["fy"]) not in seen:
+            seen.add((r["item"], r["fy"]))
+            out.append(r)
+    return out, []

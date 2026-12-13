@@ -136,6 +136,7 @@ class CurrentReport:
     filed: str
     event: str  # date of the reported event (reportDate), falls back to the filing date
     items: tuple[str, ...]
+    release_exhibit: str = "EX-99.1"  # the exhibit that is the earnings release in a results (2.02) filing
 
 
 @dataclass(frozen=True)
@@ -148,8 +149,14 @@ class Exhibit:
     document: str
 
 
-def parse_current_reports(data: dict, items: Iterable[str], since: str = "") -> list[CurrentReport]:
-    """8-K / 8-K/A filings that report at least one of ``items``, from one page of the submissions API (pure)."""
+Corrections = dict[str, tuple[tuple[str, ...], str]]  # accession -> (items it should report, release exhibit)
+
+
+def parse_current_reports(
+    data: dict, items: Iterable[str], since: str = "", corrections: Corrections | None = None
+) -> list[CurrentReport]:
+    """8-K / 8-K/A filings that report at least one of ``items``, from one page of the submissions API (pure).
+    ``corrections`` fixes filings tagged with the wrong items (CompanyPlugin.edgar_8k_corrections)."""
     wanted = set(items)
     columns = data.get("filings", {}).get("recent", data)
     keys = list(columns)
@@ -159,10 +166,11 @@ def parse_current_reports(data: dict, items: Iterable[str], since: str = "") -> 
         if f["form"] not in ("8-K", "8-K/A"):
             continue
         reported = tuple(i.strip() for i in (f.get("items") or "").split(",") if i.strip())
+        reported, release = (corrections or {}).get(f["accessionNumber"], (reported, "EX-99.1"))
         event = f.get("reportDate") or f["filingDate"]
         if not wanted & set(reported) or (since and event < since):
             continue
-        out.append(CurrentReport(f["accessionNumber"], f["form"], f["filingDate"], event, reported))
+        out.append(CurrentReport(f["accessionNumber"], f["form"], f["filingDate"], event, reported, release))
     return out
 
 
@@ -198,7 +206,7 @@ def classify_exhibit(report: CurrentReport, exhibit: Exhibit) -> str | None:
     if _PRESENTATION.search(text):
         return "presentation"
     if "2.02" in report.items:
-        return "earnings_release" if exhibit.type.upper() == "EX-99.1" else "supplement"
+        return "earnings_release" if exhibit.type.upper() == report.release_exhibit else "supplement"
     if _SUPPLEMENT.search(text):
         return "supplement"
     if _INVESTOR_EVENT.search(text):
@@ -238,14 +246,22 @@ def exhibit_refs(report: CurrentReport, exhibits: Iterable[Exhibit]) -> list[Pub
 
 
 def eight_k_exhibits(
-    fetch: Fetcher, cik: int, since: str = "", items: Iterable[str] = DEFAULT_8K_ITEMS
+    fetch: Fetcher,
+    cik: int,
+    since: str = "",
+    items: Iterable[str] = DEFAULT_8K_ITEMS,
+    corrections: Corrections | None = None,
 ) -> list[PublicationRef]:
     """Exhibit 99 documents of the company's 8-K filings that report one of ``items``.
 
     Costs one request per filing for its index page, on top of the submissions API.
     """
     items = tuple(items)
-    reports = [r for data in _submission_pages(fetch, cik, since) for r in parse_current_reports(data, items, since)]
+    reports = [
+        r
+        for data in _submission_pages(fetch, cik, since)
+        for r in parse_current_reports(data, items, since, corrections)
+    ]
     refs: list[PublicationRef] = []
     for report in sorted(set(reports), key=lambda r: r.filed):
         url = FILING_INDEX_URL.format(

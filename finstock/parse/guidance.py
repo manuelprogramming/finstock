@@ -34,6 +34,7 @@ GUIDANCE_LABELS = {  # items every company may guide on; plugins add their own (
     "fcf_conversion": "Free cash flow conversion (FCF / net income)",
     "interest_expense_growth": "Interest expense growth",
     "revenue_growth": "Revenue growth",
+    "eps_growth": "Diluted EPS growth",
     # eps_diluted and comparable_sales keep the statement / KPI label of the same key
     "units_net_opened": "Net units ({unit}) opened",
     "net_unit_growth": "Net unit growth ({unit})",
@@ -88,6 +89,15 @@ def normalize(text: str) -> str:
         t = re.sub(rf"\b{word}\b(?=[\s-]+(?:percent|%|to\b))", str(n), t, flags=re.IGNORECASE)
     t = re.sub(r"\s*percent\b", "%", t, flags=re.IGNORECASE)
     t = re.sub(r"\babout flat\b", "be flat", t, flags=re.IGNORECASE)
+    # "in the range of 10% to 12% albeit at the low-end of the range"
+    t = re.sub(
+        r"(\d+(?:\.\d+)?\s*%?\s*(?:to|-|–)\s*\d+(?:\.\d+)?\s*%),?\s*(?:albeit |but )?at the (low|high)[\s-]*end of "
+        r"(?:the|that) range",
+        r"\2 end of \1",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s*% or (?:better|more|higher)\b", r"at least \1%", t, flags=re.IGNORECASE)
     t = re.sub(r"\blower end\b", "low end", t, flags=re.IGNORECASE)
     t = re.sub(r"\bupper end\b", "high end", t, flags=re.IGNORECASE)
     t = re.sub(r"\bend of (?:our|the|its) current\b", "end of our", t, flags=re.IGNORECASE)
@@ -139,6 +149,15 @@ def parse_range(text: str, unit: str) -> tuple[float, float, str] | None:
         m = re.search(rf"(about|approximately|nearly|over|more than)?\s*{_NUM}{noun}", t)
         return _point(_f(m.group(2)), m.group(1)) if m else None
     # Percentages (and percentage points), stored as fractions.
+    # "a low-single-digit decline to flat" (normalised: "low 0% range decline to flat"), "single-digit decline"
+    m = re.search(r"\b(low|mid|high)(?:\s*-?\s*to\s*-?\s*(low|mid|high))?\s*-?\s*0\s*%\s*range\s+(?:decline|decrease)"
+                  r"(\s+to\s+flat)?", t)  # fmt: skip
+    if m:
+        words = (m.group(1), m.group(2) or m.group(1))
+        lo, hi = min(_WORDS[w][0] for w in words), max(_WORDS[w][1] for w in words)
+        return -hi / 100, (0.0 if m.group(3) else -max(lo, 1) / 100), "decline" + (" to flat" if m.group(3) else "")
+    if re.search(r"(?<![\w-])single[\s-]*digits?\s+(?:decline|decrease)", t):
+        return -0.09, -0.01, "single-digit decline"
     m = re.search(r"\b(low|mid|high)(?:\s*-?\s*to\s*-?\s*(low|mid|high))?\s*-?\s*(\d+)\s*%\s*range", t)
     if m:
         base = int(m.group(3))
@@ -150,7 +169,11 @@ def parse_range(text: str, unit: str) -> tuple[float, float, str] | None:
         return int(m.group(1)) / 100, (int(m.group(1)) + 9) / 100, "range"
     if re.search(r"(relatively |remain |be )flat", t):
         return 0.0, 0.0, "flat"
-    m = re.search(rf"(high|low) end of (?:the |its |our )?(?:existing )?{_NUM}\s*%?{_DASH}{_NUM}\s*%", t)
+    m = re.search(
+        rf"(high|low) end of (?:the |its |our )?(?:existing |previous |prior )?(?:guidance )?(?:range )?(?:of )?"
+        rf"{_NUM}\s*%?{_DASH}{_NUM}\s*%",
+        t,
+    )
     if m:
         value = _f(m.group(3) if m.group(1) == "high" else m.group(2)) / 100
         return value, value, f"{m.group(1)} end"
@@ -206,6 +229,9 @@ def guidance_table(rows: Iterable[dict]) -> pd.DataFrame:
     if df.empty:
         return df
     df = df.drop_duplicates(["item", "fy", "url"])
+    # The same call or event archived twice (the website's copy and an older one): one statement per day and source
+    # kind with the same figures.
+    df = df.drop_duplicates(["item", "fy", "filed", "form", "low", "high"])
     return df.sort_values(["item", "fy", "filed", "report_end"]).reset_index(drop=True)
 
 
@@ -221,11 +247,12 @@ def actuals(
     net_opened = row(kpis_annual, ("units_net_opened", "total"))
     if not len(net_opened):  # no reported net figure: the change in the year-end count
         net_opened = units - units.shift(1)
-    revenue, interest = row(annual, "revenue"), row(annual, "interest_expense")
+    revenue, interest, eps = row(annual, "revenue"), row(annual, "interest_expense"), row(annual, "eps_diluted")
     out = {
         "comparable_sales": row(kpis_annual, ("comparable_sales", "total")),
         "revenue_growth": (revenue / revenue.shift(1) - 1).round(4),
         "eps_diluted": row(annual, "eps_diluted"),
+        "eps_growth": (eps / eps.shift(1) - 1).where(eps.shift(1) > 0).round(4),
         "capex": row(annual, "capex"),
         "tax_rate": row(metrics, "tax_rate"),
         "operating_margin": row(metrics, "operating_margin"),

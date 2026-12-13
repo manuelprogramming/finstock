@@ -60,6 +60,9 @@ class CompanyPlugin:
     edgar_forms: tuple[str, ...] = edgar.DEFAULT_FORMS  # amendments included
     market_symbol: str = ""  # symbol at the price provider (Tiingo); the ticker when empty
     edgar_8k_items: tuple[str, ...] = edgar.DEFAULT_8K_ITEMS  # 8-K items whose exhibits ``edgar-8k`` archives
+    # 8-K filings tagged with the wrong items, or whose release is not exhibit 99.1: accession -> (the items it
+    # should report, the release's exhibit type). Each with a comment saying what the filing is.
+    edgar_8k_corrections: edgar.Corrections = {}
     extra_labels: dict[str, str] = {}  # labels for rows from extra_metrics
     kpi_kinds: frozenset[str] = frozenset()  # publication kinds that extract_kpis reads (e.g. {"supplement"})
     kpi_labels: dict[str, str] = {}  # labels for KPI keys
@@ -106,7 +109,7 @@ class CompanyPlugin:
         if source == "edgar-8k":
             if not self.sec_cik:
                 raise ValueError(f"{self.ticker} has no SEC CIK")
-            return edgar.eight_k_exhibits(fetch, self.sec_cik, since, self.edgar_8k_items)
+            return edgar.eight_k_exhibits(fetch, self.sec_cik, since, self.edgar_8k_items, self.edgar_8k_corrections)
         if source == "ir":
             if not self.ir_site:
                 raise ValueError(f"{self.ticker} has no IR site configuration")
