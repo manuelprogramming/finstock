@@ -32,6 +32,7 @@ def market_checks(prices: pd.DataFrame, rates: pd.DataFrame, facts: pd.DataFrame
                     f"no prices from {dates[i - 1].date()} to {dates[i].date()}",
                 )
             )
+        out.append(_range_check(tiingo))
         adj = tiingo["adj_close"]
         moves = (adj / adj.shift(1) - 1).abs()
         for day, move in moves[moves > 0.25].items():
@@ -57,6 +58,20 @@ def market_checks(prices: pd.DataFrame, rates: pd.DataFrame, facts: pd.DataFrame
             )
         )
     return out
+
+
+def _range_check(tiingo: pd.DataFrame) -> Check:
+    """Each day's high is the highest and its low the lowest of open, high, low and close (candlesticks)."""
+    days = tiingo.reindex(columns=["open", "high", "low", "close"]).dropna()
+    name = "daily high and low bound open and close"
+    if days.empty:
+        return Check(name, "", "warn", "no open, high or low prices: run `finstock market` again")
+    top, bottom = days[["open", "close"]].max(axis=1), days[["open", "close"]].min(axis=1)
+    bad = days[(days["high"] < top - 1e-6) | (days["low"] > bottom + 1e-6) | (days["low"] <= 0)]
+    detail = f"{len(days):,} days from {days.index[0]}" + (
+        f"; {len(bad)} not: {', '.join(bad.index[:5])}" if len(bad) else ""
+    )
+    return Check(name, f"{days.index[0][:4]}-{days.index[-1][:4]}", "fail" if len(bad) else "ok", detail)
 
 
 def _stooq_checks(tiingo: pd.DataFrame, stooq: pd.Series) -> list[Check]:

@@ -11,12 +11,19 @@ from finstock.crawl import market as market_source
 from finstock.crawl.http import Response
 from finstock.parse import market
 from finstock.store import load_prices, load_rates
+from finstock.validate import market as market_validation
 
 TIINGO = json.dumps(
     [
         {
             "date": "2024-12-30T00:00:00.000Z",
+            "open": 288.0,
+            "high": 291.0,
+            "low": 287.5,
             "close": 290.0,
+            "adjOpen": 278.0,
+            "adjHigh": 281.0,
+            "adjLow": 277.5,
             "adjClose": 280.0,
             "divCash": 0.0,
             "splitFactor": 1.0,
@@ -47,11 +54,16 @@ def test_parsers():
     p = market.parse_tiingo(TIINGO)
     assert list(p["date"]) == ["2024-12-30", "2024-12-31"]
     assert p["dividend"].tolist() == [0.0, 1.77] and set(p["source"]) == {"tiingo"}
+    first = p.iloc[0]
+    assert (first["open"], first["high"], first["low"], first["close"]) == (288.0, 291.0, 287.5, 290.0)
+    assert (first["adj_open"], first["adj_low"]) == (278.0, 277.5)
+    assert np.isnan(p["open"].iloc[1])  # a day the response gives no open for
     with pytest.raises(market.MarketDataError, match="Invalid token"):
         market.parse_tiingo(b'{"detail": "Invalid token."}')
 
     s = market.parse_stooq(b"Date,Open,High,Low,Close,Volume\n2024-12-31,290,291,288,279.9,1000\n")
     assert s["close"].tolist() == [279.9] and np.isnan(s["adj_close"].iloc[0])
+    assert s[["open", "high", "low"]].iloc[0].tolist() == [290.0, 291.0, 288.0]
     with pytest.raises(market.MarketDataError):
         market.parse_stooq(b"<html>captcha</html>")
 
@@ -193,3 +205,23 @@ def test_market_checks():
     dividends = [c for c in checks if c.name.startswith("dividends")]
     assert [(c.period, c.status) for c in dividends] == [("FY2020", "ok")]  # FY2019 is not covered by the prices
     assert by["rate in plausible range (treasury_10y)"].status == "fail"
+
+
+def test_daily_range_check():
+    days = pd.DataFrame(
+        {"open": [10.0, 10.0], "high": [11.0, 10.5], "low": [9.5, 9.0], "close": [10.5, 10.8]},
+        index=["2024-01-02", "2024-01-03"],
+    )
+    check = market_validation._range_check(days)
+    assert check.status == "fail" and "2024-01-03" in check.detail  # the close is above the high
+    days.loc["2024-01-03", "high"] = 11.0
+    assert market_validation._range_check(days).status == "ok"
+    assert market_validation._range_check(days.drop(columns=["open"])).status == "warn"  # saved before OHLC
+
+
+def test_old_price_file_loads(tmp_path):
+    path = tmp_path / "MCD" / "prices.csv"
+    path.parent.mkdir()
+    path.write_text("date,source,close,adj_close,dividend,split,volume\n2024-12-31,tiingo,289.89,279.9,0,1,120\n")
+    loaded = load_prices("MCD", tmp_path)
+    assert list(loaded.columns) == market.PRICE_COLUMNS and np.isnan(loaded["open"].iloc[0])

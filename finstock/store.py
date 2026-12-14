@@ -145,7 +145,7 @@ def load_prices(ticker: str, root: str | Path | None = None) -> pd.DataFrame:
     path = prices_path(ticker, root)
     if not path.exists():
         return pd.DataFrame(columns=PRICE_COLUMNS)
-    return pd.read_csv(path, dtype={"date": str, "source": str})[PRICE_COLUMNS]
+    return pd.read_csv(path, dtype={"date": str, "source": str}).reindex(columns=PRICE_COLUMNS)  # older: no OHLC
 
 
 def save_rates(rates: pd.DataFrame, root: str | Path | None = None) -> Path:
@@ -178,7 +178,7 @@ def load_benchmarks(root: str | Path | None = None) -> pd.DataFrame:
     path = benchmarks_path(root)
     if not path.exists():
         return pd.DataFrame(columns=BENCHMARK_COLUMNS)
-    return pd.read_csv(path, dtype={"symbol": str, "date": str, "source": str})[BENCHMARK_COLUMNS]
+    return pd.read_csv(path, dtype={"symbol": str, "date": str, "source": str}).reindex(columns=BENCHMARK_COLUMNS)
 
 
 def guidance_path(ticker: str, root: str | Path | None = None) -> Path:

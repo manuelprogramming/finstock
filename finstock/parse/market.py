@@ -2,10 +2,11 @@
 
 Prices are daily, one row per date and source:
 
-- ``tiingo``: close as traded, close adjusted for splits and dividends (total return), the cash dividend on its
-  ex-date and the split factor on its date.
-- ``stooq``: a CSV downloaded by hand from stooq.com (its robots.txt allows no automated clients); one close per day,
-  adjusted by Stooq. Used to cross-check the Tiingo series.
+- ``tiingo``: open, high, low and close as traded, the same adjusted for splits and dividends (total return), the
+  cash dividend on its ex-date and the split factor on its date. Rows saved before December 2026 have the close only
+  until the next ``finstock market`` run re-downloads them.
+- ``stooq``: a CSV downloaded by hand from stooq.com (its robots.txt allows no automated clients); open, high, low
+  and close per day, adjusted by Stooq. Used to cross-check the Tiingo series.
 
 Rates are daily series stored as fractions (0.0418 for 4.18%), apart from exchange rates:
 
@@ -24,7 +25,16 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 
-PRICE_COLUMNS = ["date", "source", "close", "adj_close", "dividend", "split", "volume"]
+OHLC = ("open", "high", "low", "close")
+PRICE_COLUMNS = [
+    "date",
+    "source",
+    *OHLC,
+    *(f"adj_{c}" for c in OHLC),
+    "dividend",
+    "split",
+    "volume",
+]
 RATE_COLUMNS = ["date", "series", "value", "source"]
 BENCHMARK_COLUMNS = ["symbol", *PRICE_COLUMNS]  # market indexes (ETFs) shared by every company
 BENCHMARKS = ("SPY",)  # S&P 500 (SPDR ETF): beta, relative strength and excess returns
@@ -66,8 +76,8 @@ def parse_tiingo(content: bytes) -> pd.DataFrame:
     rows = [
         {
             "date": str(r["date"])[:10],
-            "close": _num(r.get("close")),
-            "adj_close": _num(r.get("adjClose")),
+            **{c: _num(r.get(c)) for c in OHLC},
+            **{f"adj_{c}": _num(r.get("adj" + c.title())) for c in OHLC},
             "dividend": np.nan_to_num(_num(r.get("divCash")), nan=0.0),
             "split": np.nan_to_num(_num(r.get("splitFactor")), nan=1.0),
             "volume": _num(r.get("volume")),
@@ -79,6 +89,9 @@ def parse_tiingo(content: bytes) -> pd.DataFrame:
 
 _STOOQ_HEADERS = {  # English and Polish column names
     "date": ("Date", "Data"),
+    "open": ("Open", "Otwarcie"),
+    "high": ("High", "Najwyzszy"),
+    "low": ("Low", "Najnizszy"),
     "close": ("Close", "Zamkniecie"),
     "volume": ("Volume", "Wolumen"),
 }
@@ -99,8 +112,8 @@ def parse_stooq(content: bytes) -> pd.DataFrame:
     rows = [
         {
             "date": r[date_col][:10],
-            "close": _num(r[close_col]),
-            "adj_close": np.nan,
+            **{c: _num(r.get(column(c) or "")) for c in OHLC},
+            **{f"adj_{c}": np.nan for c in OHLC},
             "dividend": np.nan,
             "split": np.nan,
             "volume": _num(r.get(volume_col)) if volume_col else np.nan,

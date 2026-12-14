@@ -59,7 +59,7 @@ api.get_notes("MCD")  # 10-K notes: debt fair value, leases, share-based pay, ta
 api.get_schedules("MCD")  # (debt | lease | rent, year 1..5 / after 5 / total) x fiscal year
 api.get_note_metrics("MCD")  # lease-adjusted leverage, debt due in 2 years, FCF after SBC, cash tax rate, ...
 api.get_valuation("MCD")  # price, market cap, EV, P/E, EV/EBITDA, yields vs the 10-year Treasury, EUR figures
-api.get_prices("MCD")  # daily close, adjusted close, dividends, splits (Tiingo)
+api.get_prices("MCD")  # daily open, high, low, close (traded and adjusted), dividends, splits (Tiingo)
 api.get_rates()  # daily treasury_3m/2y/10y/30y, euro_aaa_10y, eur_usd
 ```
 
@@ -425,7 +425,7 @@ MCD` downloads:
 
 | data | provider | access |
 |---|---|---|
-| daily prices: close, close adjusted for splits and dividends, dividends, splits | Tiingo | free API key in `TIINGO_API_KEY` |
+| daily prices: open, high, low and close, the same adjusted for splits and dividends, volume, dividends, splits | Tiingo | free API key in `TIINGO_API_KEY` |
 | the same for the benchmark SPY (S&P 500 ETF), for beta and relative strength (`api.get_benchmark`) | Tiingo | the same key |
 | US Treasury par yields: 3-month, 2-, 10- and 30-year | US Treasury (home.treasury.gov) | no key; completed years cached |
 | EUR/USD reference rate, euro area AAA 10-year yield | ECB data portal | no key |
@@ -449,7 +449,8 @@ Quarterly columns use trailing-twelve-month net income (diluted EPS is not repor
 and FCF. `validate` adds the market checks: Tiingo
 against an imported Stooq file, year by year (Stooq adjusts its closes; the check finds whether for splits only or
 also for dividends); Tiingo dividends against the dividends declared per share in each 10-K; gaps in the price
-series and daily moves over 25%; and plausible ranges for every rate series. For MCD the dividends agree to the
+series and daily moves over 25%; each day's high and low bounding its open and close (for candlestick charts;
+price files saved before December 2026 have the close only until `finstock market` runs again); and plausible ranges for every rate series. For MCD the dividends agree to the
 cent in every year from FY2007 to FY2025; the one gap is the market closure after 11 September 2001. Against a
 Stooq file, 2001 to today agree year by year (99.2-100% of days within 0.5%; Stooq adjusts for splits and
 dividends). 2000 does not: Tiingo has a $0.46875 dividend on 13 September 2000 that McDonald's did not pay (its 2000
