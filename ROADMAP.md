@@ -8,7 +8,7 @@ Status as of 2026-12-13.
 | Data validity | Every filed version kept, `as_of` views, amendments, IR recheck | done (7c43939) |
 | 0 | Fix the inputs | done (bb0b8d2) |
 | 1 | Business quality | done (7f9fab7) |
-| 1b | Market behaviour | built, not committed |
+| 1b | Market behaviour | done |
 | 2 | What the price implies (reverse DCF, the first model plugin) | next |
 | 3 | Scenarios (scenario DCF, the second model plugin) | open |
 | 4 | Peers | open |
@@ -63,10 +63,10 @@ Reported figures only, no market data, no assumptions. `show --quality`, `api.ge
 - **Guidance track record:** hit rate per item, median miss against the midpoint, how often guidance was raised or
   cut.
 
-## Phase 1b: market behaviour (built)
+## Phase 1b: market behaviour (done)
 
-Descriptive only: no trading signals, no chart patterns, no RSI or MACD. Candlesticks would need open, high and low
-prices, which finstock doesn't store.
+Descriptive only: no trading signals, no chart patterns, no RSI or MACD. Daily open, high and low prices are
+stored (from 2000; MCD's Stooq prices before 2000 are closes only), so the dashboard can draw candlesticks.
 
 - Momentum and trend.
 - Relative strength against SPY and the peers.
