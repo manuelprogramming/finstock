@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import analysis
+from . import analysis, valuation
 from .analysis import behaviour
 from .analysis import leases as lease_tables
 from .analysis import quality as quality_tables
@@ -48,6 +48,8 @@ from .store import (
     load_versions,
     versions_path,
 )
+from .valuation import inputs as valuation_inputs
+from .valuation import reverse_dcf
 
 __all__ = [
     "get_facts",
@@ -419,6 +421,100 @@ def get_valuation(
         freq,
         plugin.fiscal_year_end_month,
     )
+
+
+def get_valuation_inputs(
+    ticker: str, root: str | Path | None = None, as_of: str | None = None
+) -> valuation.Inputs | None:
+    """The point-in-time bundle every valuation model gets: what was filed and traded by ``as_of`` (default: the
+    last trading day). None without prices or statements by then."""
+    plugin = get_plugin(ticker)
+    prices = get_prices(ticker, root=root)
+    if prices.empty:
+        return None
+    day = as_of or prices.index.max()
+    notes_table = get_notes(ticker, "annual", root, day)
+    annual = get_financials(ticker, "annual", root, day)
+    facts = _facts(ticker, root, day)
+    return valuation_inputs.bundle(
+        plugin.ticker,
+        day,
+        annual,
+        get_financials(ticker, "quarterly", root, day),
+        notes_table,
+        get_schedules(ticker, root, day),
+        kpi_tables.wide(_kpis(ticker, root, day), "annual"),
+        facts.loc[facts["concept"] == "shares_outstanding", ["end", "value"]],
+        prices,
+        get_benchmark("SPY", root=root, as_of=day),
+        get_rates(root, day),
+        plugin.fiscal_year_end_month,
+        get_notes(ticker, "quarterly", root, day),
+        plugin.system_sales(annual, kpi_tables.wide(_kpis(ticker, root, day), "annual")),
+    )
+
+
+def list_valuation_models() -> list[dict[str, str]]:
+    """Registered valuation models: name and label."""
+    return valuation.list_models()
+
+
+def get_implied(
+    ticker: str, root: str | Path | None = None, as_of: str | None = None, model: str = "reverse_dcf", **params
+) -> pd.DataFrame:
+    """What the price implies on ``as_of`` (default: the last trading day), one row per lease view: implied growth
+    and figures, the assumptions, and flags for checks that did not pass. ``params`` go to the model (reverse DCF:
+    ``erp``, ``terminal``, ``base``)."""
+    inputs = get_valuation_inputs(ticker, root, as_of)
+    if inputs is None:
+        return pd.DataFrame()
+    runner = valuation.get_model(model)
+    return pd.DataFrame([runner.run(inputs, view, **params).row() for view in valuation.VIEWS])
+
+
+def get_implied_history(
+    ticker: str, root: str | Path | None = None, since: int = 2010, model: str = "reverse_dcf", **params
+) -> pd.DataFrame:
+    """``get_implied`` on the day each 10-K since fiscal ``since`` was filed (with the prices of that day), to see
+    how the market's expectations moved. Each row uses only what was known that day, apart from the reverse DCF's
+    ``realized_growth_5y``: the growth of the same base cash flow over the next 5 years (``realized_years``: fewer
+    where not reported yet, at least 3), from today's figures, to set against ``implied_growth``."""
+    docs = load_documents(ticker, root)
+    tenk = docs[(docs["kind"] == "10-K") & (docs["published"] != "") & (docs["period_end"].str[:4] >= str(since))]
+    frames = [get_implied(ticker, root, day, model, **params) for day in sorted(tenk["published"].unique())]
+    frames = [f for f in frames if not f.empty]
+    if not frames:
+        return pd.DataFrame()
+    history = pd.concat(frames, ignore_index=True)
+    if model == "reverse_dcf":  # what happened next, from today's figures
+        annual, notes_table = get_financials(ticker, "annual", root), get_notes(ticker, "annual", root)
+        leases = lease_tables.lease_debt(notes_table, get_schedules(ticker, root))
+        bases = {view: reverse_dcf.base_series(annual, notes_table, leases, view) for view in valuation.VIEWS}
+        later = [reverse_dcf.realized(bases[r.view], r.fy) for r in history.itertuples()]
+        history["realized_growth_5y"] = [g for g, _ in later]
+        history["realized_years"] = [n for _, n in later]
+    return history
+
+
+def get_implied_sensitivity(
+    ticker: str,
+    root: str | Path | None = None,
+    as_of: str | None = None,
+    view: str = "rent",
+    erps: tuple[float, ...] = (0.04, 0.05, 0.06),
+    terminals: tuple[float, ...] = (0.015, 0.025, 0.035),
+) -> pd.DataFrame:
+    """Implied growth (reverse DCF) for each equity risk premium (rows) and terminal growth rate (columns)."""
+    inputs = get_valuation_inputs(ticker, root, as_of)
+    if inputs is None:
+        return pd.DataFrame()
+    runner = valuation.get_model("reverse_dcf")
+    grid = {
+        t: {e: runner.run(inputs, view, erp=e, terminal=t).implied["implied_growth"] for e in erps} for t in terminals
+    }
+    table = pd.DataFrame(grid)
+    table.index.name, table.columns.name = "erp", "terminal_growth"
+    return table
 
 
 def labels(ticker: str) -> dict[str, str]:

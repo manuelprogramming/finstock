@@ -30,6 +30,7 @@ uv run finstock show MCD --guidance            # outlook (capex, tax rate, margi
 uv run finstock show MCD --notes               # 10-K notes: debt, leases, share-based pay, taxes, employees, schedules
 uv run finstock show MCD --quality             # ROIC in both lease views, growth split, unit economics, guidance record
 uv run finstock show MCD --market              # returns, trend, vs SPY and peers, beta, valuation bands, event reactions
+uv run finstock show MCD --implied             # reverse DCF: the growth the price implies, sensitivity, history
 uv run finstock search MCD "loyalty" --kind transcript   # text of every archived document (filings, decks, letters)
 export TIINGO_API_KEY=...                      # free key from tiingo.com (prices)
 uv run finstock market MCD                     # daily prices (Tiingo), US Treasury yields, ECB EUR/USD and euro yields
@@ -61,6 +62,8 @@ api.get_note_metrics("MCD")  # lease-adjusted leverage, debt due in 2 years, FCF
 api.get_valuation("MCD")  # price, market cap, EV, P/E, EV/EBITDA, yields vs the 10-year Treasury, EUR figures
 api.get_prices("MCD")  # daily open, high, low, close (traded and adjusted), dividends, splits (Tiingo)
 api.get_rates()  # daily treasury_3m/2y/10y/30y, euro_aaa_10y, eur_usd
+api.get_implied("MCD")  # reverse DCF in both lease views: implied growth, WACC, assumptions, flags
+api.get_implied_history("MCD")  # the same on every 10-K filing day since FY2010, as known that day
 ```
 
 ## Sources
@@ -121,6 +124,8 @@ finstock/
   analysis/         metrics.py (margins, FCF, net debt), leases.py (lease debt, estimated before ASC 842),
                     quality.py (returns on capital, growth split, unit economics, guidance track record),
                     behaviour.py (market behaviour: returns, trend, beta, valuation bands, event reactions)
+  valuation/        model plugins: inputs.py (the point-in-time bundle, the result), dcf.py (discounting,
+                    terminal value, WACC, bisection solver), reverse_dcf.py (the first model)
   store.py          facts.csv, segments.csv, kpis.csv, guidance.csv, documents.csv + text/,
                     and every filed version: fact_versions.csv, segment_versions.csv, kpi_versions.csv
   companies/mcd/    plugin.py (CIK, IR site rules, restaurant-margin metrics), mapping.toml (mcd:* tags),
@@ -523,6 +528,53 @@ closes, so they include dividends; the benchmark is SPY. Every function takes `a
 
 The typical reaction to results (the median move over SPY, either way) is about 2% for McDonald's, 3% for Starbucks
 and 6% for Chipotle.
+
+## What the price implies
+
+`show --implied` and `api.get_implied` run a reverse DCF: the free cash flow growth that today's enterprise value
+implies, in both lease views. Valuation models are plugins (`finstock/valuation`, `@register_model`); each gets
+the same point-in-time bundle (`api.get_valuation_inputs(ticker, as_of=...)`) and returns implied figures, its
+assumptions and its checks. `api.list_valuation_models()` lists them.
+
+- **Point in time:** the bundle holds what was filed and traded by the day: the latest 10-K, the latest quarterly
+  balance sheet (debt, cash, and lease liabilities where the 10-Q gives them, Starbucks; McDonald's and Chipotle
+  report them in the 10-K only), the four quarters up to it, the cover share count, and the price, 10-year yield
+  and 5-year beta of that day. The forecast starts after that quarter, so cash already in the balance sheet is
+  not counted again as future cash flow.
+- **Cash flow:** operating cash flow - capex - share-based pay. The lease view adds back the after-tax interest
+  part of rent and counts lease liabilities as debt, as `show --quality` does. The base is the revenue of those
+  four quarters at the average FCF margin of the last 3 fiscal years (`base="last"`: their FCF as reported). A
+  year without a lease schedule takes the nearest year's lease interest, so both views average the same years.
+- **Discount rate:** WACC at market weights. Cost of equity = 10-year Treasury + beta x 5% (`erp=`); beta from 5
+  years of monthly returns against SPY, adjusted towards 1 (0.67 x measured + 0.33). Cost of debt = interest over
+  average debt, between the 10-year yield and 5 points above it; for lease debt the lease discount rate. Tax: the
+  median effective rate of 5 years (tax over net income + tax where an early filing tags no pretax income).
+- **Growth path:** the solved rate for 5 years, a straight-line fade to the terminal rate by year 10, then the
+  terminal rate for ever: 2.5% (`terminal=`), at most the 10-year yield. Solved by bisection between -50% and
+  +100% a year.
+- **Implied figures:** growth for years 1-5, FCF in year 10, the revenue growth that needs at the median FCF
+  margin of 5 years, the unit count it needs (scaled by systemwide sales where the company gives them, as
+  McDonald's does, since a franchisor's revenue is mostly rent and royalties; sales per unit growing at the
+  terminal rate), and the terminal value's share.
+- **Checks** (`flags`): the model reproduces the market value, the solution is unique, the discount rate exceeds
+  terminal growth, the base cash flow is positive, years with negative cash flow, a terminal value above 85% of the
+  total, lease debt estimated from the payment schedule (before ASC 842, discounted at the cost of debt when no
+  lease rate had been reported yet), and inputs filled in (share-based pay, tax rate, lease interest).
+- **Sensitivity:** `api.get_implied_sensitivity(view=...)` gives the implied growth for risk premiums of 4-6% and
+  terminal growth of 1.5-3.5%; `show --implied` prints both views.
+- **History:** `api.get_implied_history` repeats the solve on each 10-K filing day since FY2010, with what was
+  known that day, and sets it against what followed: `realized_growth_5y`, the growth of the same base cash flow
+  over the next 5 years from today's figures (`realized_years`: fewer where not reported yet, at least 3).
+
+On 11 December 2026 (rent view / lease view, cash flow to the latest quarter): McDonald's price implies 8.7% /
+7.8% FCF growth for 5 years (WACC 7.1%), Starbucks 21% / 20% from its depressed FY2024-2026 margin, Chipotle 17% /
+15%. Against what followed (rent view): Chipotle's prices of February 2021-2023 implied 33-42% and it delivered
+32-37%; in 2014-2016 they implied 5-21% and it shrank. Starbucks' prices of November 2021-2023 implied 15-21% and
+it delivered -8% to +6%; those of 2012-2014 implied 12-25% and it delivered 21-53%. McDonald's 2011-2016 prices
+imply slightly negative growth: with a 10-year yield near 2% and a beta of about 0.4 its WACC was 4.4-6.2%, and even
+a 6% premium gives no growth (2015). Its cash flow then changed by -3% to +2% a year, close to that; after the
+2017-2021 filings it grew 9-13% a year against 3-7% implied. The sensitivity grid shows how much such years depend
+on the premium.
 
 ## Starbucks (SBUX)
 

@@ -222,6 +222,75 @@ def cmd_restatements(args: argparse.Namespace) -> int:
     return 0
 
 
+IMPLIED_ROWS = [  # (key, label, format)
+    ("price", "Share price", "{:,.2f}"),
+    ("enterprise_value", "Enterprise value", "money"),
+    ("base_fcf", "Base FCF (3-year margin x trailing revenue)", "money"),
+    ("risk_free", "10-year Treasury", "{:.2%}"),
+    ("beta_measured", "Beta, 5 years (measured)", "{:.2f}"),
+    ("beta", "Beta (adjusted towards 1)", "{:.2f}"),
+    ("cost_of_equity", "Cost of equity", "{:.2%}"),
+    ("debt_weight", "Debt weight", "{:.1%}"),
+    ("wacc", "WACC", "{:.2%}"),
+    ("terminal_growth", "Terminal growth", "{:.2%}"),
+    ("implied_growth", "Implied FCF growth, years 1-5", "{:+.1%}"),
+    ("implied_fcf_cagr_10y", "Implied FCF growth, 10-year average", "{:+.1%}"),
+    ("implied_revenue_cagr_10y", "Implied revenue growth (median FCF margin)", "{:+.1%}"),
+    ("implied_units_10y", "Implied units in 10 years", "{:,.0f}"),
+    ("terminal_share", "Terminal value share", "{:.0%}"),
+]
+
+
+def _cell(value: object, fmt: str) -> str:
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    if fmt == "money":
+        return f"{value / 1e9:,.1f}bn"
+    return fmt.format(value)
+
+
+def print_implied(ticker: str, args: argparse.Namespace) -> None:
+    """Reverse DCF: what today's price implies, in both lease views, its sensitivity, and its history."""
+    now = api.get_implied(ticker, root=args.data)
+    if now.empty:
+        print("\n[What the price implies] no prices or statements: run `finstock market` and `finstock extract`")
+        return
+    rent, lease = now.iloc[0], now.iloc[1]
+    print(f"\n[What the price implies] reverse DCF on {rent.date} (cash flow of the 4 quarters to {rent.anchor})")
+    print(f"  {'':46s} {'rent in cash flow':>18s} {'lease-adjusted':>15s}")
+    for key, label, fmt in IMPLIED_ROWS:
+        print(f"  {label:46s} {_cell(rent.get(key), fmt):>18s} {_cell(lease.get(key), fmt):>15s}")
+    for view, row in (("rent", rent), ("lease", lease)):
+        if row["flags"]:
+            print(f"  ({view}) {row['flags']}")
+    grids = {view: api.get_implied_sensitivity(ticker, root=args.data, view=view) for view in ("rent", "lease")}
+    print("\n  Implied growth by equity risk premium (rows) and terminal growth (columns):")
+    columns = grids["rent"].columns
+    print(f"  {'':6s} {'rent in cash flow':>27s}  {'lease-adjusted':>27s}")
+    print("  " + " " * 6 + ("".join(f"{t:>9.1%}" for t in columns) + "  ") * 2)
+    for erp in grids["rent"].index:
+        cells = [
+            "".join(f"{v:>+9.1%}" if pd.notna(v) else f"{'':>9s}" for v in grids[view].loc[erp])
+            for view in ("rent", "lease")
+        ]
+        print(f"  {erp:>6.1%}" + "  ".join(cells))
+    history = api.get_implied_history(ticker, root=args.data)
+    if history.empty:
+        return
+    print("\n[Implied growth on each 10-K filing day] years 1-5, against what followed (rent / lease view)")
+    print(f"  {'':18s} {'implied':>17s}   {'realized':>17s}  {'years':>5s}   {'WACC':>5s}  {'price':>8s}"[1:])
+    for (day, fy), group in history.groupby(["date", "fy"], sort=True):
+        by = group.set_index("view")
+        implied = [_cell(by.implied_growth.get(v), "{:+.1%}") for v in ("rent", "lease")]
+        later = [_cell(by.realized_growth_5y.get(v), "{:+.1%}") for v in ("rent", "lease")]
+        r = by.loc["rent"]
+        years = f"{int(r.realized_years)}" if r.realized_years else ""
+        print(
+            f"  {day} {fy:7s} {implied[0]:>8s} {implied[1]:>8s}   {later[0]:>8s} {later[1]:>8s}  {years:>5s}"
+            f"   {r.wacc:5.1%}  {r.price:8,.2f}"
+        )
+
+
 def print_market(ticker: str, labels: dict[str, str], args: argparse.Namespace) -> None:
     """Market behaviour: the snapshot, P/E and EV/EBITDA against their own 10 years, and the event reactions."""
     summary = api.get_market_summary(ticker, root=args.data)
@@ -347,6 +416,8 @@ def cmd_show(args: argparse.Namespace) -> int:
         print_track_record(api.get_guidance_record(args.ticker, args.data), labels | api.guidance_labels(args.ticker))
     if args.market:
         print_market(args.ticker, labels, args)
+    if args.implied:
+        print_implied(args.ticker, args)
     if args.segments:
         print()
         print_segments(api.get_segments(args.ticker, freq, args.data), labels, args)
@@ -550,6 +621,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--quality", action="store_true", help="ROIC (both lease views), growth split, unit economics, guidance record"
+    )
+    p.add_argument(
+        "--implied",
+        action="store_true",
+        help="reverse DCF: the growth the price implies (both lease views), sensitivity, history since FY2010",
     )
     p.add_argument("--guidance", action="store_true", help="outlook statements against reported results")
     p.add_argument(

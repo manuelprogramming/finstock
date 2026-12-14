@@ -32,15 +32,17 @@ def present_value(payments: pd.Series, rate: float) -> float:
     return float(value)
 
 
-def lease_debt(notes: pd.DataFrame, schedules: pd.DataFrame) -> pd.DataFrame:
+def lease_debt(notes: pd.DataFrame, schedules: pd.DataFrame, fallback_rate: float = float("nan")) -> pd.DataFrame:
     """``LEASE_ROWS`` x fiscal year: the lease liability (reported, else estimated from the schedule), the rate,
-    the interest part of rent (rate x opening liability, or closing in the first year) and the estimate flag."""
+    the interest part of rent (rate x opening liability, or closing in the first year) and the estimate flag.
+    ``fallback_rate`` discounts the schedule when no rate has been reported yet (a point-in-time view before
+    ASC 842)."""
     reported = notes.loc["lease_liabilities"] if "lease_liabilities" in notes.index else pd.Series(dtype=float)
     rates = notes.loc["lease_discount_rate"] if "lease_discount_rate" in notes.index else pd.Series(dtype=float)
     reported, rates = reported.dropna(), rates.dropna()
     schedule = schedules.loc["lease"] if len(schedules) and "lease" in schedules.index.get_level_values(0) else None
     years = sorted(set(reported.index) | set(schedule.columns if schedule is not None else []))
-    first_rate = rates.iloc[0] if len(rates) else float("nan")
+    first_rate = rates.iloc[0] if len(rates) else fallback_rate
     debt, rate, estimated = {}, {}, {}
     for fy in years:
         rate[fy] = rates.get(fy, first_rate)

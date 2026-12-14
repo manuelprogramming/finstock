@@ -9,8 +9,8 @@ Status as of 2026-12-13.
 | 0 | Fix the inputs | done (bb0b8d2) |
 | 1 | Business quality | done (7f9fab7) |
 | 1b | Market behaviour | done |
-| 2 | What the price implies (reverse DCF, the first model plugin) | next |
-| 3 | Scenarios (scenario DCF, the second model plugin) | open |
+| 2 | What the price implies (reverse DCF, the first model plugin) | done |
+| 3 | Scenarios (scenario DCF, the second model plugin) | next |
 | 4 | Peers | open |
 | 5 | API for the emfin dashboard | open |
 | 6 | Buy/sell signal and point-in-time backtest | open |
@@ -86,7 +86,7 @@ Left for later phases: the valuation bands pair a quarter-end price with earning
 builds the point-in-time inputs); results events start in October 2004 (8-K item 2.02); McDonald's monthly sales
 releases (to about 2012) could become their own event type; returns are in dollars only.
 
-## Phase 2: what the price implies
+## Phase 2: what the price implies (done)
 
 `finstock/valuation/` holds the discounting, the terminal value and a solver (bisection, no SciPy). It starts with
 the model-plugin interface; the reverse DCF is the first plugin.
@@ -102,6 +102,15 @@ the model-plugin interface; the reverse DCF is the first plugin.
 - **Checks:** the model reproduces the market value, the solution is unique, the discount rate exceeds terminal
   growth, and years with negative cash flow are flagged.
 - **Output:** `show --implied`, `api.get_implied`.
+
+Built as above, with these choices: the discount rate is the WACC (cost of equity as planned, debt at its reported
+interest, leases at their discount rate), because the cash flow is before financing; beta is adjusted towards 1;
+terminal growth is at most the 10-year yield; the base cash flow is the latest revenue at the 3-year average FCF
+margin; the history runs on each 10-K filing day, not the fiscal year end, so it uses only what was known.
+Before ASC 842 no lease rate was known yet, so the lease schedule is discounted at the cost of debt. Between 10-Ks
+the base is the four quarters up to the latest balance sheet and the forecast starts there. The history also shows
+the growth that followed (`realized_growth_5y`), the first look at how good the market's expectations were;
+phase 6 builds on it.
 
 ## Phase 3: scenarios from the company's own numbers
 
